@@ -9,12 +9,15 @@ set(CMAKE_BUILD_TYPE Release)
 find_package(Franka REQUIRED)       # libfranka
 find_package(Protobuf REQUIRED)     # protobuf
 
-# Header-only ZMQ (cppzmq) - we expect it to be in system paths or we manually include
-# If cppzmq is not found as a package, we can just find ZMQ library
-find_package(PkgConfig)
-if(PKG_CONFIG_FOUND)
-    pkg_check_modules(ZMQ libzmq)
-endif()
+# ZMQ: use pkg-config (works with conda-installed zeromq)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ZMQ REQUIRED libzmq)
+
+# cppzmq: header-only C++ wrapper for ZMQ
+find_path(CPPZMQ_INCLUDE_DIR zmq.hpp
+    HINTS ${CMAKE_PREFIX_PATH}/include ENV CONDA_PREFIX
+    PATH_SUFFIXES include
+)
 
 # ─── Protobuf Codegen ────────────────────────────────────────────────────────
 set(PROTO_FILE ${CMAKE_CURRENT_SOURCE_DIR}/proto/teleop.proto)
@@ -32,13 +35,14 @@ add_executable(franka_server
 target_include_directories(franka_server PRIVATE
     ${PROTO_GEN_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}
+    ${ZMQ_INCLUDE_DIRS}
+    ${CPPZMQ_INCLUDE_DIR}
 )
 
-# If using cppzmq header-only, just make sure zmq is linked
 target_link_libraries(franka_server PRIVATE
     Franka::Franka
     protobuf::libprotobuf
-    zmq
+    ${ZMQ_LIBRARIES}
     pthread
 )
 

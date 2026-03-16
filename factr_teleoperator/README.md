@@ -14,6 +14,43 @@ git clone --recurse-submodules <本仓库地址>
 # git submodule update --init --recursive
 ```
 
+### 使用 pixi（推荐，同时支持仿真与真实机器人）
+
+[pixi](https://pixi.sh) 统一管理 Python 依赖和 C++ 构建工具（包括 libfranka），适合真实机器人测试。
+
+```bash
+# 安装 pixi（若尚未安装）
+curl -fsSL https://pixi.sh/install.sh | sh
+
+# 在工作区根目录安装所有依赖（Python + C++ 工具链）
+cd factr_ws
+pixi install
+
+# 生成 Protobuf Python 绑定
+pixi run gen-proto
+
+# 运行 MuJoCo 仿真
+pixi run sim
+
+# 构建 C++ franka_server（用于真实机器人）
+pixi run build-franka-server
+```
+
+**真实机器人运行流程：**
+
+```bash
+# 机器人控制 PC（172.16.0.1）上执行：
+ROBOT_IP=172.16.0.1 pixi run run-franka-server
+
+# FACTR PC（172.16.0.2）上执行：
+pixi run real
+```
+
+> **注意：** conda-forge 的 `libfranka` 版本为 0.20.x，需要机器人控制器固件 **>= 5.2.0**。
+> 若固件版本较低，请在 `pixi.toml` 中将 `libfranka = "*"` 改为 `libfranka = "0.15.*"` 或 `"0.18.*"`。
+
+### 使用 uv（仅仿真）
+
 ```bash
 # 安装依赖
 uv sync
