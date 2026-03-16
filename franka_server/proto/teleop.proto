@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package factr_teleop;
+
+// FACTR → Franka (Control Command)
+message LeaderCommand {
+    repeated double joint_positions = 1;   // q[7] desired joint positions [rad]
+    int64 timestamp_us = 2;
+}
+
+// FACTR → Recorder (Full Observation for Logging)
+message LeaderState {
+    repeated double joint_positions  = 1;  // q_leader[7] [rad]
+    repeated double joint_velocities = 2;  // dq_leader[7] [rad/s]
+    repeated double joint_torques    = 3;  // actual motor torques [N·m]
+    int64 timestamp_us = 4;
+}
+
+// Franka → FACTR & Recorder
+message FollowerState {
+    repeated double tau_ext          = 1;  // tau_ext_hat_filtered[7] [N·m]
+    repeated double joint_positions  = 2;  // q[7] [rad]
+    repeated double joint_velocities = 3;  // dq[7] [rad/s]
+    repeated double ee_pose          = 4;  // O_T_EE (4x4 column-major matrix) [16]
+    int64 timestamp_us = 5;
+}
