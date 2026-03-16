@@ -1,0 +1,61 @@
+name: franka_real
+
+# Franka FR3 Real Robot Connection
+franka_real:
+  franka_ip: "172.16.0.1"      # IP of the Franka Controller PC
+  factr_ip: "172.16.0.2"       # IP of the FACTR PC (binding port for cmd/log)
+  cmd_port: 5555               # FACTR PUB (bind) -> Franka SUB (connect)
+  state_port: 5556             # Franka PUB (bind) -> FACTR SUB (connect)
+  log_port: 5557               # FACTR PUB (bind) -> Recorder SUB (connect)
+
+dynamixel:
+  # USB port name: ls /dev/serial/by-id/
+  dynamixel_port: "usb-FTDI_USB__-__Serial_Converter_FTAO51S3-if00-port0"
+  servo_types: ["XC330_T288_T", "XM430_W210_T", "XC330_T288_T", "XM430_W210_T", "XC330_T288_T",
+    "XC330_T288_T", "XC330_T288_T", "XC330_T288_T"]
+  joint_signs: [1, 1, 1, -1, 1, -1, 1, -1]
+  # Calibration offsets (example values, should be recalibrated)
+  joint_offsets: [1.570796, 2.356194, 3.141593, 2.356194, 2.945243, 4.516039, -7.853982, 1.558524]
+
+arm_teleop:
+  leader_urdf: "factr_teleop_franka.urdf"
+  num_arm_joints: 7
+  arm_joint_limits_max: [2.7437, 1.7837, 2.9007, -0.1518, 2.8065, 4.5169, 3.0159]
+  arm_joint_limits_min: [-2.7437, -1.7837, -2.9007, -3.0421, -2.8065, 0.5445, -3.0159]
+  arm_joint_limits_safety_margin: 0.1
+  initialization:
+    # Match position before starting mirroring
+    calibration_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.0]
+    initial_match_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.5708, 0.7854]
+
+gripper_teleop:
+  actuation_range: 0.8
+
+controller:
+  frequency: 500
+  torque_feedback:
+    enable: true
+    gain: 3.0
+    damping: 0.0
+    motor_scalar: 94.5652173913
+  gravity_comp:
+    enable: true
+    gain: 0.85
+  null_space_regulation:
+    null_space_joint_target: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.5708, 0.7854, 0.0]
+    kp: 0.1
+    kd: 0.01
+  static_friction_comp:
+    enable_speed: 0.9
+    gain: 0.6
+  joint_limit_barrier:
+    kp: 1.03561658022
+    kd: 0.04315069084
+  joint_position_control:
+    interpolation_step_size: 0.5
+    kp: 1.03561658022
+    kd: 0.04315069084
+  gripper_feedback:
+    enable: false
+    gain: 0.28328611898
+    ema_beta: 0.95
