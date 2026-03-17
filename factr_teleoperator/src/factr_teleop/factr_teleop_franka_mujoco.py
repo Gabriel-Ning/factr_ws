@@ -104,9 +104,8 @@ class FACTRTeleopFrankaMuJoCo(FACTRTeleop):
         )
         mujoco_model_path = os.path.join(
             project_root,
-            "external",
             self.config.get("mujoco", {}).get(
-                "model_path", "mujoco_menagerie/franka_fr3/scene.xml"
+                "model_path", "franka_fr3/scene.xml"
             ),
         )
         logger.info(f"Loading MuJoCo model from: {mujoco_model_path}")

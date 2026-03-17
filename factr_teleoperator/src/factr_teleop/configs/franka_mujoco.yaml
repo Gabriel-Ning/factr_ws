@@ -13,7 +13,7 @@ dynamixel:
       5.694137, 2.771903]
 
 mujoco:
-  model_path: "mujoco_menagerie/franka_fr3/scene.xml"
+  model_path: "franka_fr3/scene.xml"
   sim_steps_per_control: 1
 
 arm_teleop:

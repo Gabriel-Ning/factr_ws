@@ -48,8 +48,7 @@ sys.path.insert(0, os.path.join(_PROJECT_ROOT, "src"))
 from factr_teleop.proto import teleop_pb2  # noqa: E402
 
 # ── MuJoCo model path ─────────────────────────────────────────────────────────
-_MENAGERIE = os.path.join(_PROJECT_ROOT, "external", "mujoco_menagerie")
-_SCENE_XML = os.path.join(_MENAGERIE, "franka_fr3", "scene_with_hand.xml")
+_SCENE_XML = os.path.join(_PROJECT_ROOT, "franka_fr3", "scene_with_hand.xml")
 
 # Joint names as defined in franka_fr3/fr3_with_hand.xml
 _JOINT_NAMES = [f"fr3_joint{i}" for i in range(1, 8)]
