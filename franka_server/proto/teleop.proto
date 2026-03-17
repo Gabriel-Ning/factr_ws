@@ -16,12 +16,14 @@ message LeaderState {
     int64 timestamp_us = 4;
 }
 
-// FACTR → Franka Gripper
-message GripperCommand {
-    double width = 1;           // target gripper opening width [m], range [0.0, 0.08]
-    double speed = 2;           // max closing/opening speed [m/s], default 0.05
-    double force = 3;           // max grasping force [N], default 10.0
-    int64 timestamp_us = 4;
+// FACTR → Franka Gripper (service request: send to REP socket, get GripperState back)
+message GripperAction {
+    enum Command {
+        OPEN  = 0;  // open to GRIPPER_MAX_WIDTH
+        CLOSE = 1;  // close to 0.0 (full grasp)
+    }
+    Command command    = 1;
+    int64 timestamp_us = 2;
 }
 
 // Franka → FACTR & Recorder

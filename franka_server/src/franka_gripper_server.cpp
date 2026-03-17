@@ -3,24 +3,28 @@
  *
  * Standalone C++ server for Franka gripper control via ZMQ and Protobuf.
  *
- * Receives GripperCommand messages (width, speed, force) from the FACTR PC
- * and moves the Franka gripper to the commanded position.
+ * Two ZMQ sockets:
  *
- * The gripper runs a background thread that processes the latest command
- * while a polling loop watches for new ZMQ messages and signals.
+ *   REP  (gripper-cmd-port,   default 5558)
+ *        Service interface — blocks until a GripperAction arrives, executes
+ *        the OPEN or CLOSE move synchronously, then replies with a serialised
+ *        GripperState.  One request → one blocking gripper move → one reply.
+ *
+ *   PUB  (gripper-state-port, default 5559)
+ *        Broadcasts GripperState at ~10 Hz so any viewer / recorder always
+ *        has an up-to-date position without needing to issue a command.
  *
  * Usage:
- *   franka_gripper_server <robot-ip> [factr-ip] [gripper-cmd-port]
+ *   franka_gripper_server <robot-ip> [factr-ip] [gripper-cmd-port] [gripper-state-port]
  *
  * Example:
- *   franka_gripper_server 192.168.1.100 127.0.0.1 5558
+ *   franka_gripper_server 192.168.1.100 127.0.0.1 5558 5559
  */
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <iostream>
-#include <mutex>
 #include <string>
 #include <thread>
 
@@ -34,19 +38,11 @@ using namespace factr_teleop;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-// Max gripper width [m] — matches Franka Hand hardware maximum.
-// Per-finger joint travel is [0, 0.04 m], giving a total fingertip gap of [0, 0.08 m].
+// Max gripper width [m] — Franka Hand hardware maximum (2 × 0.04 m per finger).
 constexpr double GRIPPER_MAX_WIDTH = 0.08;
 
-// Default motion parameters (overridden per-command if provided)
-constexpr double DEFAULT_SPEED = 0.05;   // [m/s]
-constexpr double DEFAULT_FORCE = 10.0;   // [N]
-
-// Width tolerance: if new command is within this of the current width, skip move
-constexpr double WIDTH_DEADBAND = 0.002; // [m]
-
-// How long to wait between gripper move attempts [ms]
-constexpr int MOVE_POLL_MS = 50;
+constexpr double DEFAULT_SPEED = 0.05;  // [m/s]
+constexpr double DEFAULT_FORCE = 10.0;  // [N]  (used for grasp on CLOSE)
 
 // ─── Global State ─────────────────────────────────────────────────────────────
 
@@ -57,13 +53,22 @@ void signal_handler(int)
     std::cout << "\n[Gripper] Interrupt received, shutting down..." << std::endl;
 }
 
-struct GripperCmd
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+// Build and serialise a GripperState protobuf from a hardware snapshot.
+static std::string make_state_msg(const franka::GripperState &gs)
 {
-    double width = 0.0;
-    double speed = DEFAULT_SPEED;
-    double force = DEFAULT_FORCE;
-    bool fresh = false;   // true = new command not yet executed
-};
+    GripperState msg;
+    msg.set_width(gs.width);
+    msg.set_max_width(gs.max_width);
+    msg.set_is_grasped(gs.is_grasped);
+    msg.set_timestamp_us(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    std::string out;
+    msg.SerializeToString(&out);
+    return out;
+}
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
@@ -72,18 +77,18 @@ int main(int argc, char **argv)
     if (argc < 2)
     {
         std::cerr << "Usage: " << argv[0]
-                  << " <robot-ip> [factr-ip] [gripper-cmd-port] [gripper-state-port]" << std::endl;
-        std::cerr << "  robot-ip          : IP of the Franka robot" << std::endl;
-        std::cerr << "  factr-ip          : IP of the FACTR PC sending commands (default: 127.0.0.1)" << std::endl;
-        std::cerr << "  gripper-cmd-port  : ZMQ port for GripperCommand SUB (default: 5558)" << std::endl;
-        std::cerr << "  gripper-state-port: ZMQ port for GripperState PUB  (default: 5559)" << std::endl;
+                  << " <robot-ip> [factr-ip] [gripper-cmd-port] [gripper-state-port]\n"
+                  << "  robot-ip           : IP of the Franka robot\n"
+                  << "  factr-ip           : IP of the FACTR PC sending commands (default: 127.0.0.1)\n"
+                  << "  gripper-cmd-port   : ZMQ REP port for GripperAction service (default: 5558)\n"
+                  << "  gripper-state-port : ZMQ PUB port for GripperState broadcast (default: 5559)\n";
         return -1;
     }
 
-    std::string robot_ip   = argv[1];
-    std::string factr_ip   = (argc > 2) ? argv[2] : "127.0.0.1";
-    std::string cmd_port   = (argc > 3) ? argv[3] : "5558";
-    std::string state_port = (argc > 4) ? argv[4] : "5559";
+    const std::string robot_ip   = argv[1];
+    const std::string factr_ip   = (argc > 2) ? argv[2] : "127.0.0.1";
+    const std::string cmd_port   = (argc > 3) ? argv[3] : "5558";
+    const std::string state_port = (argc > 4) ? argv[4] : "5559";
 
     std::signal(SIGINT,  signal_handler);
     std::signal(SIGTERM, signal_handler);
@@ -92,28 +97,26 @@ int main(int argc, char **argv)
 
     zmq::context_t context(1);
 
-    // SUB: receives GripperCommand from FACTR PC / viewer
-    zmq::socket_t sub_socket(context, zmq::socket_type::sub);
-    sub_socket.set(zmq::sockopt::conflate, 1);           // keep only latest command
-    sub_socket.set(zmq::sockopt::rcvtimeo, 100);         // 100 ms timeout for Ctrl+C responsiveness
-
-    std::string sub_addr = "tcp://" + factr_ip + ":" + cmd_port;
+    // REP: service socket — receives GripperAction, replies with GripperState.
+    // Bound on the robot PC; the client (teleop / GUI) connects to it.
+    zmq::socket_t rep_socket(context, zmq::socket_type::rep);
+    rep_socket.set(zmq::sockopt::rcvtimeo, 100);  // 100 ms poll so Ctrl+C works
+    const std::string rep_addr = "tcp://*:" + cmd_port;
     try
     {
-        sub_socket.connect(sub_addr);
-        sub_socket.set(zmq::sockopt::subscribe, "");
-        std::cout << "[Gripper] SUB connected to " << sub_addr << std::endl;
+        rep_socket.bind(rep_addr);
+        std::cout << "[Gripper] REP service bound to " << rep_addr << std::endl;
     }
     catch (const zmq::error_t &e)
     {
-        std::cerr << "[Gripper] Failed to connect SUB: " << e.what() << std::endl;
+        std::cerr << "[Gripper] Failed to bind REP: " << e.what() << std::endl;
         return -1;
     }
 
-    // PUB: publishes GripperState so viewer / recorder can track real gripper position
+    // PUB: broadcasts GripperState at 10 Hz — no request needed.
     zmq::socket_t pub_socket(context, zmq::socket_type::pub);
     pub_socket.set(zmq::sockopt::conflate, 1);
-    std::string pub_addr = "tcp://*:" + state_port;
+    const std::string pub_addr = "tcp://*:" + state_port;
     try
     {
         pub_socket.bind(pub_addr);
@@ -121,7 +124,7 @@ int main(int argc, char **argv)
     }
     catch (const zmq::error_t &e)
     {
-        std::cerr << "[Gripper] Failed to bind state PUB: " << e.what() << std::endl;
+        std::cerr << "[Gripper] Failed to bind PUB: " << e.what() << std::endl;
         return -1;
     }
 
@@ -133,93 +136,20 @@ int main(int argc, char **argv)
     std::cout << "[Gripper] Homing..." << std::endl;
     gripper.homing();
 
-    franka::GripperState gs = gripper.readOnce();
-    std::cout << "[Gripper] Homing done. max_width=" << gs.max_width
-              << " m, current width=" << gs.width << " m" << std::endl;
-
-    // Open gripper to max commanded width on startup
-    gripper.move(GRIPPER_MAX_WIDTH, DEFAULT_SPEED);
-    std::cout << "[Gripper] Ready. Waiting for GripperCommand on port " << cmd_port << "..." << std::endl;
-
-    // ─── Gripper Execution Thread ─────────────────────────────────────────────
-    // The Franka gripper's move/grasp calls are blocking; run them in a
-    // dedicated thread so ZMQ receiving is never blocked.
-
-    std::mutex cmd_mutex;
-    GripperCmd pending_cmd;
-    double current_width = gs.width;
-
-    std::thread gripper_thread([&]()
     {
-        while (g_running)
-        {
-            GripperCmd cmd;
-            {
-                std::lock_guard<std::mutex> lock(cmd_mutex);
-                if (!pending_cmd.fresh)
-                {
-                    // nothing new — sleep and retry
-                }
-                else
-                {
-                    cmd = pending_cmd;
-                    pending_cmd.fresh = false;
-                }
-            }
+        franka::GripperState gs = gripper.readOnce();
+        std::cout << "[Gripper] Homing done. max_width=" << gs.max_width
+                  << " m, current width=" << gs.width << " m" << std::endl;
+    }
 
-            if (cmd.fresh)
-            {
-                // Skip if within deadband of current position
-                if (std::abs(cmd.width - current_width) < WIDTH_DEADBAND)
-                {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(MOVE_POLL_MS));
-                    continue;
-                }
+    // Start open.
+    gripper.move(GRIPPER_MAX_WIDTH, DEFAULT_SPEED);
+    std::cout << "[Gripper] Ready.\n"
+              << "  REP service (OPEN/CLOSE) on port " << cmd_port << "\n"
+              << "  State PUB              on port " << state_port << std::endl;
 
-                try
-                {
-                    double target = std::max(0.0, std::min(cmd.width, GRIPPER_MAX_WIDTH));
-                    double speed  = (cmd.speed > 0.0) ? cmd.speed : DEFAULT_SPEED;
+    // ─── Background State Publisher (10 Hz) ───────────────────────────────────
 
-                    // Always use move() for position tracking — grasp() is for
-                    // object detection with force hold, not open-loop control.
-                    gripper.move(target, speed);
-
-                    franka::GripperState gs = gripper.readOnce();
-                    current_width = gs.width;
-                    std::cout << "[Gripper] Moved to " << current_width
-                              << " m (target=" << target << " m)" << std::endl;
-
-                    // Publish updated state immediately after move completes
-                    GripperState state_msg;
-                    state_msg.set_width(gs.width);
-                    state_msg.set_max_width(gs.max_width);
-                    state_msg.set_is_grasped(gs.is_grasped);
-                    state_msg.set_timestamp_us(
-                        std::chrono::duration_cast<std::chrono::microseconds>(
-                            std::chrono::system_clock::now().time_since_epoch()).count());
-                    std::string serialized;
-                    state_msg.SerializeToString(&serialized);
-                    pub_socket.send(zmq::message_t(serialized.data(), serialized.size()),
-                                    zmq::send_flags::dontwait);
-                }
-                catch (const franka::Exception &e)
-                {
-                    std::cerr << "[Gripper] Move error: " << e.what() << std::endl;
-                    // Try to stop and recover
-                    try { gripper.stop(); } catch (...) {}
-                }
-            }
-            else
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(MOVE_POLL_MS));
-            }
-        }
-    });
-
-    // ─── Background state publisher (10 Hz) ──────────────────────────────────
-    // Publishes GripperState even when no move is happening, so the viewer
-    // always has an up-to-date position on connect.
     std::thread state_pub_thread([&]()
     {
         while (g_running)
@@ -227,15 +157,7 @@ int main(int argc, char **argv)
             try
             {
                 franka::GripperState gs = gripper.readOnce();
-                GripperState state_msg;
-                state_msg.set_width(gs.width);
-                state_msg.set_max_width(gs.max_width);
-                state_msg.set_is_grasped(gs.is_grasped);
-                state_msg.set_timestamp_us(
-                    std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::system_clock::now().time_since_epoch()).count());
-                std::string serialized;
-                state_msg.SerializeToString(&serialized);
+                std::string serialized  = make_state_msg(gs);
                 pub_socket.send(zmq::message_t(serialized.data(), serialized.size()),
                                 zmq::send_flags::dontwait);
             }
@@ -244,61 +166,69 @@ int main(int argc, char **argv)
         }
     });
 
-    // ─── ZMQ Receive Loop ─────────────────────────────────────────────────────
+    // ─── REP Service Loop ─────────────────────────────────────────────────────
+    // Each iteration: wait for a GripperAction request → execute move → reply.
+    // The move is blocking (Franka SDK), which is fine because the REP pattern
+    // guarantees the client waits for the reply before sending a new request.
 
-    GripperCommand proto_cmd;
+    GripperAction action;
     uint64_t cmd_count = 0;
 
     while (g_running)
     {
+        // --- receive request ---
+        zmq::message_t req_msg;
+        auto res = rep_socket.recv(req_msg, zmq::recv_flags::none);
+        if (!res)
+            continue;  // rcvtimeo hit — loop back to check g_running
+
+        if (!action.ParseFromArray(req_msg.data(), req_msg.size()))
+        {
+            std::cerr << "[Gripper] Failed to parse GripperAction — ignoring." << std::endl;
+            // REP *must* reply before it can receive again; send current state as NAK.
+            franka::GripperState gs = gripper.readOnce();
+            std::string reply       = make_state_msg(gs);
+            rep_socket.send(zmq::message_t(reply.data(), reply.size()), zmq::send_flags::none);
+            continue;
+        }
+
+        ++cmd_count;
+        const bool is_open = (action.command() == GripperAction::OPEN);
+        std::cout << "[Gripper] #" << cmd_count
+                  << "  command=" << (is_open ? "OPEN" : "CLOSE") << std::endl;
+
+        // --- execute move ---
         try
         {
-            zmq::message_t msg;
-            auto res = sub_socket.recv(msg, zmq::recv_flags::none);
-            if (!res) continue;  // timeout — recheck g_running
-
-            if (proto_cmd.ParseFromArray(msg.data(), msg.size()))
-            {
-                double w = proto_cmd.width();
-                double s = (proto_cmd.speed() > 0.0) ? proto_cmd.speed() : DEFAULT_SPEED;
-                double f = (proto_cmd.force() > 0.0) ? proto_cmd.force() : DEFAULT_FORCE;
-
-                {
-                    std::lock_guard<std::mutex> lock(cmd_mutex);
-                    pending_cmd.width = w;
-                    pending_cmd.speed = s;
-                    pending_cmd.force = f;
-                    pending_cmd.fresh = true;
-                }
-
-                ++cmd_count;
-                if (cmd_count % 50 == 1)  // print every ~50 cmds to avoid spam
-                {
-                    std::cout << "[Gripper] cmd #" << cmd_count
-                              << "  width=" << w << " m"
-                              << "  speed=" << s << " m/s"
-                              << "  force=" << f << " N" << std::endl;
-                }
-            }
+            if (is_open)
+                gripper.move(GRIPPER_MAX_WIDTH, DEFAULT_SPEED);
+            else
+                gripper.move(0.0, DEFAULT_SPEED);
         }
-        catch (const zmq::error_t &)
+        catch (const franka::Exception &e)
         {
-            break;  // socket closed on shutdown
+            std::cerr << "[Gripper] Move error: " << e.what() << std::endl;
+            try { gripper.stop(); } catch (...) {}
         }
+
+        // --- reply with updated state ---
+        franka::GripperState gs = gripper.readOnce();
+        std::cout << "[Gripper] Done. width=" << gs.width << " m" << std::endl;
+
+        std::string reply = make_state_msg(gs);
+        rep_socket.send(zmq::message_t(reply.data(), reply.size()), zmq::send_flags::none);
     }
 
     // ─── Cleanup ──────────────────────────────────────────────────────────────
 
     g_running = false;
-    sub_socket.close();
+    rep_socket.close();
     pub_socket.close();
 
     if (state_pub_thread.joinable())
         state_pub_thread.join();
-    if (gripper_thread.joinable())
-        gripper_thread.join();
 
-    // Open gripper on exit so the hand doesn't stay clamped
+    // Open gripper on exit so the hand doesn't stay clamped.
     try
     {
         gripper.move(GRIPPER_MAX_WIDTH, DEFAULT_SPEED);
