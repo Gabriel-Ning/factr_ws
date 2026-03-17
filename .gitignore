@@ -1,0 +1,131 @@
+# ============================================================
+# Binary / mesh assets — do not commit these to the repo.
+# Mesh and image files are large binary blobs; use Git LFS or
+# a separate asset store if you need to version them.
+# ============================================================
+
+# 3-D mesh files
+*.stl
+*.STL
+*.obj
+*.OBJ
+*.dae
+*.DAE
+*.fbx
+*.FBX
+*.ply
+*.PLY
+*.glb
+*.gltf
+
+# Image files
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.tiff
+*.tif
+*.svg
+*.ico
+*.webp
+
+# Exception: the entire franka_fr3 folder is intentionally committed
+# (MuJoCo XML, assets, meshes, images — all needed for simulation)
+!factr_teleoperator/franka_fr3/
+!factr_teleoperator/franka_fr3/**
+
+# Compiled / shared libraries and executables
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.a
+*.lib
+*.o
+*.lo
+
+# C++ build directories
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+Makefile
+*.cbp
+
+# Python bytecode & packaging artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+.eggs/
+dist/
+develop-eggs/
+downloads/
+eggs/
+wheels/
+sdist/
+var/
+.installed.cfg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+.uv/
+
+# ML / data science model files
+*.pkl
+*.pickle
+*.pt
+*.pth
+*.h5
+*.hdf5
+*.onnx
+*.npy
+*.npz
+*.pb
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.tar.bz2
+*.tar.xz
+*.7z
+*.rar
+
+# Logs and temp files
+*.log
+*.tmp
+*.swp
+*.swo
+.cache/
+
+# Test / coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Local config overrides (keep example configs)
+*.local.yaml
+*.local.yml
+config.local.*
+
+# IDE / editor
+.idea/
+.vscode/
+
+# pixi / uv lock files (optional — remove these two lines if you
+# want to keep lock files for reproducibility)
+# pixi.lock
+# uv.lock
