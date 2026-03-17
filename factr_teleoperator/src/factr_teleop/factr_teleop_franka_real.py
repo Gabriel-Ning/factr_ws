@@ -186,10 +186,29 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         # 1. Send joint position command to Franka
         self._zmq_client.send_command(leader_arm_pos)
 
-        # 2. Send gripper width command to franka_gripper_server
-        #    Map leader gripper position [0, actuation_range] → Franka width [0, 0.08 m]
-        gripper_width = float(leader_gripper_pos) / self.gripper_limit_max * 0.08
-        self._zmq_client.send_gripper_command(gripper_width)
+        # 2. Send OPEN or CLOSE to franka_gripper_server only on state change.
+        #    Threshold: gripper_zero_pos is the raw servo value recorded at the
+        #    open/neutral calibration pose.  Moving the trigger beyond half of
+        #    actuation_range past that reference counts as a CLOSE request.
+        gripper_zero = self.config.get("gripper_teleop", {}).get(
+            "gripper_zero_pos", 0.0
+        )
+        close_threshold = gripper_zero + self.gripper_limit_max * 0.5
+        want_open = float(leader_gripper_pos) < close_threshold
+
+        if not hasattr(self, "_gripper_is_open"):
+            self._gripper_is_open = None  # unknown initial state
+
+        if want_open != self._gripper_is_open:
+            import threading
+            def _send():
+                self._zmq_client.send_gripper_action(open=want_open)
+            threading.Thread(target=_send, daemon=True).start()
+            self._gripper_is_open = want_open
+            logger.info(
+                f"[Gripper] {'OPEN' if want_open else 'CLOSE'} triggered "
+                f"(gripper_pos={leader_gripper_pos:.3f}, threshold={close_threshold:.3f})"
+            )
 
         # 3. Publish leader state for recording
         q, dq, _, _ = self.get_leader_joint_states()

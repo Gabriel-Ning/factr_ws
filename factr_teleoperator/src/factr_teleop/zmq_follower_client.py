@@ -8,6 +8,7 @@ Channels:
 1. LeaderCommand (PUB bind): Desired joint positions for Franka.
 2. LeaderState (PUB bind): Full leader state for recording.
 3. FollowerState (SUB connect): Feedback from Franka (tau_ext, q, dq, pose).
+4. GripperAction (REQ connect): OPEN/CLOSE service call to franka_gripper_server (REP).
 """
 
 import threading
@@ -48,12 +49,14 @@ class ZMQFollowerClient:
         self._state_pub.bind(log_addr)
         logger.info(f"[ZMQ] LeaderState PUB bound to {log_addr}")
 
-        # 3. gripper_cmd_pub (PUB bind) -> franka_gripper_server SUB
-        self._gripper_pub = self._ctx.socket(zmq.PUB)
-        self._gripper_pub.setsockopt(zmq.CONFLATE, 1)
-        gripper_addr = f"tcp://{factr_ip}:{gripper_port}"
-        self._gripper_pub.bind(gripper_addr)
-        logger.info(f"[ZMQ] GripperCommand PUB bound to {gripper_addr}")
+        # 3. gripper_req (REQ connect) -> franka_gripper_server REP
+        #    Sends GripperAction (OPEN/CLOSE), blocks until GripperState reply.
+        self._franka_ip = franka_ip
+        self._gripper_port = gripper_port
+        self._gripper_req = self._ctx.socket(zmq.REQ)
+        gripper_addr = f"tcp://{franka_ip}:{gripper_port}"
+        self._gripper_req.connect(gripper_addr)
+        logger.info(f"[ZMQ] GripperAction REQ connected to {gripper_addr}")
 
         # 4. follower_state_sub (SUB connect)
         self._follower_sub = self._ctx.socket(zmq.SUB)
@@ -106,23 +109,44 @@ class ZMQFollowerClient:
         except Exception as e:
             logger.error(f"[ZMQ] LeaderState send error: {e}")
 
-    def send_gripper_command(self, width: float, speed: float = 0.05, force: float = 10.0):
-        """Send a GripperCommand to franka_gripper_server.
+    def send_gripper_action(self, open: bool, timeout_ms: int = 5000):
+        """Send an OPEN or CLOSE service request to franka_gripper_server.
+
+        Blocks until the server replies with a GripperState (move complete),
+        or until timeout_ms elapses.
 
         Args:
-            width: Target opening width [m], clamped to [0.0, 0.08].
-            speed: Max motion speed [m/s] (default 0.05).
-            force: Max grasping force [N] (default 10.0).
+            open:       True → OPEN, False → CLOSE.
+            timeout_ms: How long to wait for the reply [ms] (default 5 s).
+
+        Returns:
+            teleop_pb2.GripperState on success, None on timeout/error.
         """
-        proto_cmd = teleop_pb2.GripperCommand()
-        proto_cmd.width = float(np.clip(width, 0.0, 0.08))
-        proto_cmd.speed = float(speed)
-        proto_cmd.force = float(force)
-        proto_cmd.timestamp_us = int(time.time() * 1e6)
+        proto_action = teleop_pb2.GripperAction()
+        proto_action.command = (
+            teleop_pb2.GripperAction.OPEN if open else teleop_pb2.GripperAction.CLOSE
+        )
+        proto_action.timestamp_us = int(time.time() * 1e6)
         try:
-            self._gripper_pub.send(proto_cmd.SerializeToString(), flags=zmq.NOBLOCK)
+            self._gripper_req.send(proto_action.SerializeToString())
+            # Poll for reply so we respect the timeout
+            if self._gripper_req.poll(timeout_ms, zmq.POLLIN):
+                raw = self._gripper_req.recv()
+                state = teleop_pb2.GripperState()
+                if state.ParseFromString(raw):
+                    return state
+            else:
+                logger.warning("[ZMQ] GripperAction: no reply within timeout")
+                # REQ socket is now stuck in SEND state; reset it
+                self._gripper_req.setsockopt(zmq.LINGER, 0)
+                self._gripper_req.close()
+                self._gripper_req = self._ctx.socket(zmq.REQ)
+                self._gripper_req.connect(
+                    f"tcp://{self._franka_ip}:{self._gripper_port}"
+                )
         except Exception as e:
-            logger.error(f"[ZMQ] GripperCommand send error: {e}")
+            logger.error(f"[ZMQ] GripperAction send error: {e}")
+        return None
 
     def get_follower_tau_ext(self):
         with self._lock:
@@ -146,6 +170,6 @@ class ZMQFollowerClient:
         self._sub_thread.join()
         self._cmd_pub.close()
         self._state_pub.close()
-        self._gripper_pub.close()
+        self._gripper_req.close()
         self._follower_sub.close()
         self._ctx.term()
