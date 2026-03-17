@@ -25,16 +25,17 @@ Two sub-projects:
 ## Network & Port Map
 
 ```
-FACTR PC (e.g. 172.16.0.2)          Robot PC (e.g. 172.16.0.1)
-┌──────────────────────────┐         ┌───────────────────────────────┐
-│  factr_teleop (Python)   │         │  franka_server  (C++)  1 kHz  │
-│  500 Hz control loop     │         │  port 5555 SUB ◄── cmd        │
-│  port 5555 PUB ──► cmd   │────────►│  port 5556 PUB ──► state      │
-│  port 5556 SUB ◄── state │◄────────│                               │
-│                          │         │  franka_gripper_server (C++)  │
-│  port 5558 REQ ──► open/ │────────►│  port 5558 REP  gripper svc   │
-│  port 5559 SUB ◄── grp   │◄────────│  port 5559 PUB  10 Hz state   │
-└──────────────────────────┘         └───────────────────────────────┘
+Same PC (default: 127.0.0.1 loopback)         Franka Robot (192.168.1.100)
+┌──────────────────────────────────────┐         ┌────────────────┐
+│  factr_teleop (Python)  500 Hz       │         │   Franka FR3   │
+│  franka_server  (C++)   1 kHz        │◄───────►│   + Hand       │
+│  franka_gripper_server  100 Hz state │         └────────────────┘
+│                                      │
+│  port 5555 PUB  ──► cmd  (arm)       │  (loopback)
+│  port 5556 SUB  ◄── state (arm)      │
+│  port 5558 REQ  ──► gripper action   │
+│  port 5559 SUB  ◄── gripper state    │
+└──────────────────────────────────────┘
 ```
 
 **Communication rates:**
@@ -79,17 +80,22 @@ pixi run build-franka-server
 
 ### 5. Configure IPs
 
-Edit `factr_teleoperator/src/factr_teleop/configs/franka_real.yaml`:
+Edit `factr_teleoperator/src/factr_teleop/configs/franka_real.yaml`.
+
+**Default (franka_server and factr_teleop on the same PC):**
 
 ```yaml
 franka_real:
-  franka_ip: "172.16.0.1"   # Robot PC IP
-  factr_ip:  "*"             # bind all interfaces on FACTR PC
+  franka_ip: "127.0.0.1"   # loopback — franka_server runs on this same machine
+  factr_ip:  "*"             # bind all interfaces
   cmd_port:          5555
   state_port:        5556
   log_port:          5557
   gripper_port:      5558
 ```
+
+**If running on separate PCs**, set `franka_ip` to the Robot PC's IP (e.g. `192.168.1.100`)
+and ensure the two machines can reach each other over the network.
 
 ### 6. Calibrate the leader arm (once, or after hardware changes)
 
