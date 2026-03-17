@@ -79,15 +79,6 @@ def main():
             offsets_list = CommentedSeq([round(float(x), 6) for x in joint_offsets])
             offsets_list.fa.set_flow_style()
             cfg["dynamixel"]["joint_offsets"] = offsets_list
-
-            # Record the raw gripper servo position at the calibration pose.
-            # This is used as the "neutral / open" reference for the OPEN/CLOSE
-            # threshold decision in update_communication.
-            gripper_zero_pos = float(joint_offsets[-1])
-            cfg.setdefault("gripper_teleop", {})
-            cfg["gripper_teleop"]["gripper_zero_pos"] = round(gripper_zero_pos, 6)
-            print(f"  gripper_zero_pos (rad): {gripper_zero_pos:.4f}")
-
             with open(config_path, "w") as f:
                 yaml.dump(cfg, f)
             print(f"\n[OK] offset 已写入配置 {config_path}")

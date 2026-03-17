@@ -187,12 +187,12 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         self._zmq_client.send_command(leader_arm_pos)
 
         # 2. Send OPEN or CLOSE to franka_gripper_server only on state change.
-        #    Threshold: gripper_zero_pos is the raw servo value recorded at the
-        #    open/neutral calibration pose.  Moving the trigger beyond half of
-        #    actuation_range past that reference counts as a CLOSE request.
-        gripper_zero = self.config.get("gripper_teleop", {}).get(
-            "gripper_zero_pos", 0.0
-        )
+        #    gripper_zero is the calibrated servo offset at the open/neutral pose
+        #    (= dynamixel.joint_offsets[-1], written by test_06_calibration).
+        #    Moving the trigger beyond half of actuation_range past that reference
+        #    counts as a CLOSE request.
+        gripper_offsets = self.config.get("dynamixel", {}).get("joint_offsets", [])
+        gripper_zero = float(gripper_offsets[-1]) if gripper_offsets else 0.0
         close_threshold = gripper_zero + self.gripper_limit_max * 0.5
         want_open = float(leader_gripper_pos) < close_threshold
 
