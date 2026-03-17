@@ -16,6 +16,14 @@ message LeaderState {
     int64 timestamp_us = 4;
 }
 
+// FACTR → Franka Gripper
+message GripperCommand {
+    double width = 1;           // target gripper opening width [m], range [0.0, 0.08]
+    double speed = 2;           // max closing/opening speed [m/s], default 0.05
+    double force = 3;           // max grasping force [N], default 10.0
+    int64 timestamp_us = 4;
+}
+
 // Franka → FACTR & Recorder
 message FollowerState {
     repeated double tau_ext          = 1;  // tau_ext_hat_filtered[7] [N·m]
@@ -23,4 +31,12 @@ message FollowerState {
     repeated double joint_velocities = 3;  // dq[7] [rad/s]
     repeated double ee_pose          = 4;  // O_T_EE (4x4 column-major matrix) [16]
     int64 timestamp_us = 5;
+}
+
+// Franka Gripper → FACTR (published by franka_gripper_server on gripper-state-port)
+message GripperState {
+    double width       = 1;  // current fingertip gap [m], range [0, 0.08]
+    double max_width   = 2;  // hardware max width [m]
+    bool   is_grasped  = 3;  // true if gripper detects an object
+    int64  timestamp_us = 4;
 }

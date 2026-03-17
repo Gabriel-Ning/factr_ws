@@ -1,4 +1,4 @@
-[project]
+[workspace]
 name = "factr-ws"
 version = "0.1.0"
 description = "FACTR force-feedback teleoperation workspace"
@@ -21,6 +21,7 @@ pyyaml = "*"
 pyserial = "*"
 pyzmq = "*"
 protobuf = "*"
+libprotobuf = "*"
 
 # C++ build toolchain
 cmake = ">=3.16"
@@ -30,7 +31,7 @@ c-compiler = "*"
 pkg-config = "*"
 
 # C++ runtime libs for franka_server
-libfranka = "*"
+libfranka = "0.15.0"
 zeromq = "*"
 cppzmq = "*"
 
@@ -51,11 +52,17 @@ build-franka-server = { cmd = "cmake -B franka_server/build -S franka_server -DC
 sim = { cmd = "python main.py", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
 
 # Run real Franka teleoperation (on FACTR PC, needs franka_server running on robot PC)
-real = { cmd = "python -c \"from factr_teleop.factr_teleop_franka_real import FACTRTeleopFrankaReal; t = FACTRTeleopFrankaReal('src/factr_teleop/configs/franka_real.yaml'); t.run()\"", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
+real = { cmd = "python -c \"import logging; logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(name)s] %(levelname)s: %(message)s', datefmt='%H:%M:%S'); from factr_teleop.factr_teleop_franka_real import FACTRTeleopFrankaReal; t = FACTRTeleopFrankaReal('src/factr_teleop/configs/franka_real.yaml'); t.run()\"", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
 
-# Run Franka server binary on robot PC
-# Usage: ROBOT_IP=172.16.0.1 pixi run run-franka-server
-run-franka-server = { cmd = "franka_server/build/franka_server $ROBOT_IP 172.16.0.2 5555 5556", depends-on = ["build-franka-server"] }
+# Run Franka server binary
+# robot-ip=192.168.1.100 (Franka controller), factr-ip=127.0.0.1 (same-PC loopback)
+run-franka-server = { cmd = "franka_server/build/franka_server 192.168.1.100 127.0.0.1 5555 5556", depends-on = ["build-franka-server"] }
+
+# Impedance hold validation — move to home then hold with K/D gains, no ZMQ
+gravity-hold = { cmd = "franka_server/build/franka_gravity_hold 192.168.1.100", depends-on = ["build-franka-server"] }
+
+# Gripper server — receives GripperCommand (width/speed/force) via ZMQ, controls Franka Hand
+run-gripper-server = { cmd = "franka_server/build/franka_gripper_server 192.168.1.100 127.0.0.1 5558 5559", depends-on = ["build-franka-server"] }
 
 # Hardware tests (Dynamixel)
 test-connection  = { cmd = "python -m test_hardware.test_01_connection",        cwd = "factr_teleoperator" }
@@ -63,10 +70,15 @@ test-positions   = { cmd = "python -m test_hardware.test_02_read_positions",    
 test-rate        = { cmd = "python -m test_hardware.test_03_read_rate",         cwd = "factr_teleoperator" }
 test-zero-torque = { cmd = "python -m test_hardware.test_04_zero_torque",       cwd = "factr_teleoperator" }
 test-joints      = { cmd = "python -m test_hardware.test_05_individual_joints", cwd = "factr_teleoperator" }
-test-calibration = { cmd = "python -m test_hardware.test_06_calibration",       cwd = "factr_teleoperator" }
+test-calibration = { cmd = "python -m test_hardware.test_06_calibration",                                              cwd = "factr_teleoperator" }
+calibrate-sim    = { cmd = "python -m test_hardware.test_06_calibration --config src/factr_teleop/configs/franka_mujoco.yaml", cwd = "factr_teleoperator" }
+calibrate-real   = { cmd = "python -m test_hardware.test_06_calibration --config src/factr_teleop/configs/franka_real.yaml",   cwd = "factr_teleoperator" }
 test-monitor     = { cmd = "python -m test_hardware.test_07_live_monitor",      cwd = "factr_teleoperator" }
 test-grav-comp   = { cmd = "python -m test_hardware.test_08_gravity_comp",      cwd = "factr_teleoperator" }
 test-sysid       = { cmd = "python -m test_hardware.test_09_sysid",             cwd = "factr_teleoperator" }
+
+# Franka ZMQ live viewer — mirrors real robot state in MuJoCo + right-panel sliders to send commands
+test-franka-viewer = { cmd = "python -m test_hardware.test_10_franka_zmq_viewer --franka-ip 127.0.0.1 --state-port 5556 --cmd-port 5555 --gripper-port 5558 --gripper-state-port 5559", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
 
 # One-time USB serial udev setup (run once, then replug USB)
 setup-serial = { cmd = "bash scripts/setup_serial.sh", cwd = "factr_teleoperator" }

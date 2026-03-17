@@ -8,6 +8,7 @@ set(CMAKE_BUILD_TYPE Release)
 # ─── Dependencies ─────────────────────────────────────────────────────────────
 find_package(Franka REQUIRED)       # libfranka
 find_package(Protobuf REQUIRED)     # protobuf
+find_package(Eigen3 REQUIRED)       # required by examples_common
 
 # ZMQ: use pkg-config (works with conda-installed zeromq)
 find_package(PkgConfig REQUIRED)
@@ -29,14 +30,17 @@ protobuf_generate_cpp(PROTO_SRCS PROTO_HDRS ${PROTO_FILE})
 # ─── Target ──────────────────────────────────────────────────────────────────
 add_executable(franka_server
     src/franka_server.cpp
+    src/examples_common.cpp
     ${PROTO_SRCS}
 )
 
 target_include_directories(franka_server PRIVATE
+    src
     ${PROTO_GEN_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}
     ${ZMQ_INCLUDE_DIRS}
     ${CPPZMQ_INCLUDE_DIR}
+    ${EIGEN3_INCLUDE_DIR}
 )
 
 target_link_libraries(franka_server PRIVATE
@@ -47,3 +51,44 @@ target_link_libraries(franka_server PRIVATE
 )
 
 install(TARGETS franka_server DESTINATION bin)
+
+# ─── franka_gravity_hold (impedance validation, no ZMQ/protobuf) ─────────────
+add_executable(franka_gravity_hold
+    src/franka_gravity_hold.cpp
+    src/examples_common.cpp
+)
+
+target_include_directories(franka_gravity_hold PRIVATE
+    src
+    ${EIGEN3_INCLUDE_DIR}
+)
+
+target_link_libraries(franka_gravity_hold PRIVATE
+    Franka::Franka
+    pthread
+)
+
+install(TARGETS franka_gravity_hold DESTINATION bin)
+
+# ─── franka_gripper_server (gripper position control via ZMQ/protobuf) ────────
+add_executable(franka_gripper_server
+    src/franka_gripper_server.cpp
+    ${PROTO_SRCS}
+)
+
+target_include_directories(franka_gripper_server PRIVATE
+    src
+    ${PROTO_GEN_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${ZMQ_INCLUDE_DIRS}
+    ${CPPZMQ_INCLUDE_DIR}
+)
+
+target_link_libraries(franka_gripper_server PRIVATE
+    Franka::Franka
+    protobuf::libprotobuf
+    ${ZMQ_LIBRARIES}
+    pthread
+)
+
+install(TARGETS franka_gripper_server DESTINATION bin)

@@ -126,6 +126,7 @@ class FACTRTeleop(ABC):
                     time.sleep(sleep_time)
         except KeyboardInterrupt:
             logger.info("Keyboard interrupt received. Shutting down...")
+        finally:
             self.shut_down()
 
 

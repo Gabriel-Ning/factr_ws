@@ -30,34 +30,43 @@ class ZMQFollowerClient:
         cmd_port=5555,
         state_port=5556,
         log_port=5557,
+        gripper_port=5558,
     ):
         self._ctx = zmq.Context()
 
         # 1. leader_cmd_pub (PUB bind)
         self._cmd_pub = self._ctx.socket(zmq.PUB)
-        self._cmd_pub.set(zmq.sockopt.conflate, 1)
+        self._cmd_pub.setsockopt(zmq.CONFLATE, 1)
         cmd_addr = f"tcp://{factr_ip}:{cmd_port}"
         self._cmd_pub.bind(cmd_addr)
         logger.info(f"[ZMQ] LeaderCommand PUB bound to {cmd_addr}")
 
         # 2. leader_state_pub (PUB bind) - for recording
         self._state_pub = self._ctx.socket(zmq.PUB)
-        self._state_pub.set(zmq.sockopt.conflate, 1)
+        self._state_pub.setsockopt(zmq.CONFLATE, 1)
         log_addr = f"tcp://{factr_ip}:{log_port}"
         self._state_pub.bind(log_addr)
         logger.info(f"[ZMQ] LeaderState PUB bound to {log_addr}")
 
-        # 3. follower_state_sub (SUB connect)
+        # 3. gripper_cmd_pub (PUB bind) -> franka_gripper_server SUB
+        self._gripper_pub = self._ctx.socket(zmq.PUB)
+        self._gripper_pub.setsockopt(zmq.CONFLATE, 1)
+        gripper_addr = f"tcp://{factr_ip}:{gripper_port}"
+        self._gripper_pub.bind(gripper_addr)
+        logger.info(f"[ZMQ] GripperCommand PUB bound to {gripper_addr}")
+
+        # 4. follower_state_sub (SUB connect)
         self._follower_sub = self._ctx.socket(zmq.SUB)
-        self._follower_sub.set(zmq.sockopt.conflate, 1)
+        self._follower_sub.setsockopt(zmq.CONFLATE, 1)
         follower_addr = f"tcp://{franka_ip}:{state_port}"
         self._follower_sub.connect(follower_addr)
-        self._follower_sub.set(zmq.sockopt.subscribe, b"")
+        self._follower_sub.setsockopt(zmq.SUBSCRIBE, b"")
         logger.info(f"[ZMQ] FollowerState SUB connected to {follower_addr}")
 
         # Shared data
         self._lock = threading.Lock()
         self._latest_follower_state = None
+        self._last_recv_time = None   # wall-clock time of last received message
 
         self._running = True
         self._sub_thread = threading.Thread(target=self._receive_loop, daemon=True)
@@ -71,6 +80,7 @@ class ZMQFollowerClient:
                 if proto_state.ParseFromString(msg):
                     with self._lock:
                         self._latest_follower_state = proto_state
+                        self._last_recv_time = time.monotonic()
             except zmq.Again:
                 time.sleep(0.001)
             except Exception as e:
@@ -96,6 +106,24 @@ class ZMQFollowerClient:
         except Exception as e:
             logger.error(f"[ZMQ] LeaderState send error: {e}")
 
+    def send_gripper_command(self, width: float, speed: float = 0.05, force: float = 10.0):
+        """Send a GripperCommand to franka_gripper_server.
+
+        Args:
+            width: Target opening width [m], clamped to [0.0, 0.08].
+            speed: Max motion speed [m/s] (default 0.05).
+            force: Max grasping force [N] (default 10.0).
+        """
+        proto_cmd = teleop_pb2.GripperCommand()
+        proto_cmd.width = float(np.clip(width, 0.0, 0.08))
+        proto_cmd.speed = float(speed)
+        proto_cmd.force = float(force)
+        proto_cmd.timestamp_us = int(time.time() * 1e6)
+        try:
+            self._gripper_pub.send(proto_cmd.SerializeToString(), flags=zmq.NOBLOCK)
+        except Exception as e:
+            logger.error(f"[ZMQ] GripperCommand send error: {e}")
+
     def get_follower_tau_ext(self):
         with self._lock:
             if self._latest_follower_state is None:
@@ -106,10 +134,18 @@ class ZMQFollowerClient:
         with self._lock:
             return self._latest_follower_state
 
+    def is_connected(self, timeout: float = 1.0) -> bool:
+        """Returns True if a FollowerState message was received within `timeout` seconds."""
+        with self._lock:
+            if self._last_recv_time is None:
+                return False
+            return (time.monotonic() - self._last_recv_time) < timeout
+
     def stop(self):
         self._running = False
         self._sub_thread.join()
         self._cmd_pub.close()
         self._state_pub.close()
+        self._gripper_pub.close()
         self._follower_sub.close()
         self._ctx.term()

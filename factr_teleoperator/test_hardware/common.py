@@ -16,6 +16,9 @@ PROJECT_ROOT = os.path.dirname(_THIS_DIR)
 DEFAULT_CONFIG = os.path.join(
     PROJECT_ROOT, "src", "factr_teleop", "configs", "franka_mujoco.yaml"
 )
+DEFAULT_REAL_CONFIG = os.path.join(
+    PROJECT_ROOT, "src", "factr_teleop", "configs", "franka_real.yaml"
+)
 CALIBRATION_OFFSETS_PATH = os.path.join(PROJECT_ROOT, "calibration_offsets.json")
 URDF_PATH = os.path.join(
     PROJECT_ROOT, "src", "factr_teleop", "urdf", "factr_teleop_franka.urdf"
@@ -63,18 +66,37 @@ def get_key_nonblocking():
 
 def create_teleop(config_path=None, force_recalibrate=False, skip_match=True):
     """
-    创建 FACTRTeleopFrankaMuJoCo（含 MuJoCo viewer），供 test 使用。
-    返回 teleop 或 None（端口不存在时）。
+    Creates a teleop instance for hardware tests.
+    - franka_mujoco.yaml  → FACTRTeleopFrankaMuJoCo (with MuJoCo viewer)
+    - franka_real.yaml    → FACTRTeleopFrankaReal    (ZMQ, no viewer)
+    Returns teleop or None if the USB port is not available.
     """
     config_path = config_path or DEFAULT_CONFIG
-    try:
-        from factr_teleop.factr_teleop_franka_mujoco import FACTRTeleopFrankaMuJoCo
 
-        return FACTRTeleopFrankaMuJoCo(
-            config_path=config_path,
-            skip_match=skip_match,
-            force_recalibrate=force_recalibrate,
-        )
+    # Detect which backend to use based on the config file name
+    is_real = os.path.basename(config_path) == "franka_real.yaml"
+
+    try:
+        if is_real:
+            from factr_teleop.factr_teleop_franka_real import FACTRTeleopFrankaReal
+            # For calibration we don't need franka_server running — just the Dynamixel driver.
+            # Monkey-patch set_up_communication and _match_start_pos to be no-ops.
+            class _FACTRTeleopFrankaRealCalib(FACTRTeleopFrankaReal):
+                def set_up_communication(self):
+                    pass  # skip ZMQ during calibration
+                def _match_start_pos(self):
+                    pass  # skip position matching during calibration
+            return _FACTRTeleopFrankaRealCalib(
+                config_path=config_path,
+                force_recalibrate=force_recalibrate,
+            )
+        else:
+            from factr_teleop.factr_teleop_franka_mujoco import FACTRTeleopFrankaMuJoCo
+            return FACTRTeleopFrankaMuJoCo(
+                config_path=config_path,
+                skip_match=skip_match,
+                force_recalibrate=force_recalibrate,
+            )
     except RuntimeError as e:
         if "driver" in str(e).lower() or "port" in str(e).lower():
             print(f"[FAIL] {e}")

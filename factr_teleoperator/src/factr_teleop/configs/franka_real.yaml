@@ -1,12 +1,19 @@
 name: franka_real
 
 # Franka FR3 Real Robot Connection
+# NOTE: When franka_server and this script run on the SAME PC:
+#   - franka_ip = 127.0.0.1  (loopback: franka_server PUB -> Python SUB)
+#   - factr_ip  = *           (Python PUBs bind on all interfaces)
+# When running on SEPARATE PCs:
+#   - franka_ip = <robot-PC IP>   e.g. 192.168.1.245
+#   - factr_ip  = <factr-PC IP>   e.g. 192.168.1.100
 franka_real:
-  franka_ip: "172.16.0.1"      # IP of the Franka Controller PC
-  factr_ip: "172.16.0.2"       # IP of the FACTR PC (binding port for cmd/log)
-  cmd_port: 5555               # FACTR PUB (bind) -> Franka SUB (connect)
-  state_port: 5556             # Franka PUB (bind) -> FACTR SUB (connect)
-  log_port: 5557               # FACTR PUB (bind) -> Recorder SUB (connect)
+  franka_ip: "127.0.0.1"      # IP of the machine running franka_server (loopback = same PC)
+  factr_ip: "*"                # IP for Python PUBs to bind on ("*" = all interfaces)
+  cmd_port: 5555               # Python PUB (bind) -> franka_server SUB (connect)
+  state_port: 5556             # franka_server PUB (bind) -> Python SUB (connect)
+  log_port: 5557               # Python PUB (bind) for leader state recording
+  gripper_port: 5558           # Python PUB (bind) -> franka_gripper_server SUB (connect)
 
 dynamixel:
   # USB port name: ls /dev/serial/by-id/
@@ -15,13 +22,15 @@ dynamixel:
     "XC330_T288_T", "XC330_T288_T", "XC330_T288_T"]
   joint_signs: [1, 1, 1, -1, 1, -1, 1, -1]
   # Calibration offsets (example values, should be recalibrated)
-  joint_offsets: [1.570796, 2.356194, 3.141593, 2.356194, 2.945243, 4.516039, -7.853982, 1.558524]
+  joint_offsets: [0.0, 2.356194, 3.141593, 2.356194, 3.141593, 4.712389, 
+      4.712389, 2.865476]
 
 arm_teleop:
   leader_urdf: "factr_teleop_franka.urdf"
   num_arm_joints: 7
   arm_joint_limits_max: [2.7437, 1.7837, 2.9007, -0.1518, 2.8065, 4.5169, 3.0159]
-  arm_joint_limits_min: [-2.7437, -1.7837, -2.9007, -3.0421, -2.8065, 0.5445, -3.0159]
+  arm_joint_limits_min: [-2.7437, -1.7837, -2.9007, -3.0421, -2.8065, 0.5445, 
+      -3.0159]
   arm_joint_limits_safety_margin: 0.1
   initialization:
     # Match position before starting mirroring
@@ -38,11 +47,13 @@ controller:
     gain: 3.0
     damping: 0.0
     motor_scalar: 94.5652173913
+    scale: 1.0           # multiply final feedback torque: >1 = stronger feel, <1 = lighter feel
   gravity_comp:
     enable: true
     gain: 0.85
   null_space_regulation:
-    null_space_joint_target: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.5708, 0.7854, 0.0]
+    null_space_joint_target: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.5708, 0.7854, 
+        0.0]
     kp: 0.1
     kd: 0.01
   static_friction_comp:
