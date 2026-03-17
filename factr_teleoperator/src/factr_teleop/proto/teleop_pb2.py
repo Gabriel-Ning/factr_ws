@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cteleop.proto\x12\x0c\x66\x61\x63tr_teleop\">\n\rLeaderCommand\x12\x17\n\x0fjoint_positions\x18\x01 \x03(\x01\x12\x14\n\x0ctimestamp_us\x18\x02 \x01(\x03\"m\n\x0bLeaderState\x12\x17\n\x0fjoint_positions\x18\x01 \x03(\x01\x12\x18\n\x10joint_velocities\x18\x02 \x03(\x01\x12\x15\n\rjoint_torques\x18\x03 \x03(\x01\x12\x14\n\x0ctimestamp_us\x18\x04 \x01(\x03\"S\n\x0eGripperCommand\x12\r\n\x05width\x18\x01 \x01(\x01\x12\r\n\x05speed\x18\x02 \x01(\x01\x12\r\n\x05\x66orce\x18\x03 \x01(\x01\x12\x14\n\x0ctimestamp_us\x18\x04 \x01(\x03\"z\n\rFollowerState\x12\x0f\n\x07tau_ext\x18\x01 \x03(\x01\x12\x17\n\x0fjoint_positions\x18\x02 \x03(\x01\x12\x18\n\x10joint_velocities\x18\x03 \x03(\x01\x12\x0f\n\x07\x65\x65_pose\x18\x04 \x03(\x01\x12\x14\n\x0ctimestamp_us\x18\x05 \x01(\x03\"Z\n\x0cGripperState\x12\r\n\x05width\x18\x01 \x01(\x01\x12\x11\n\tmax_width\x18\x02 \x01(\x01\x12\x12\n\nis_grasped\x18\x03 \x01(\x08\x12\x14\n\x0ctimestamp_us\x18\x04 \x01(\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cteleop.proto\x12\x0c\x66\x61\x63tr_teleop\">\n\rLeaderCommand\x12\x17\n\x0fjoint_positions\x18\x01 \x03(\x01\x12\x14\n\x0ctimestamp_us\x18\x02 \x01(\x03\"m\n\x0bLeaderState\x12\x17\n\x0fjoint_positions\x18\x01 \x03(\x01\x12\x18\n\x10joint_velocities\x18\x02 \x03(\x01\x12\x15\n\rjoint_torques\x18\x03 \x03(\x01\x12\x14\n\x0ctimestamp_us\x18\x04 \x01(\x03\"{\n\rGripperAction\x12\x34\n\x07\x63ommand\x18\x01 \x01(\x0e\x32#.factr_teleop.GripperAction.Command\x12\x14\n\x0ctimestamp_us\x18\x02 \x01(\x03\"\x1e\n\x07\x43ommand\x12\x08\n\x04OPEN\x10\x00\x12\t\n\x05\x43LOSE\x10\x01\"z\n\rFollowerState\x12\x0f\n\x07tau_ext\x18\x01 \x03(\x01\x12\x17\n\x0fjoint_positions\x18\x02 \x03(\x01\x12\x18\n\x10joint_velocities\x18\x03 \x03(\x01\x12\x0f\n\x07\x65\x65_pose\x18\x04 \x03(\x01\x12\x14\n\x0ctimestamp_us\x18\x05 \x01(\x03\"Z\n\x0cGripperState\x12\r\n\x05width\x18\x01 \x01(\x01\x12\x11\n\tmax_width\x18\x02 \x01(\x01\x12\x12\n\nis_grasped\x18\x03 \x01(\x08\x12\x14\n\x0ctimestamp_us\x18\x04 \x01(\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,10 +35,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LEADERCOMMAND']._serialized_end=92
   _globals['_LEADERSTATE']._serialized_start=94
   _globals['_LEADERSTATE']._serialized_end=203
-  _globals['_GRIPPERCOMMAND']._serialized_start=205
-  _globals['_GRIPPERCOMMAND']._serialized_end=288
-  _globals['_FOLLOWERSTATE']._serialized_start=290
-  _globals['_FOLLOWERSTATE']._serialized_end=412
-  _globals['_GRIPPERSTATE']._serialized_start=414
-  _globals['_GRIPPERSTATE']._serialized_end=504
+  _globals['_GRIPPERACTION']._serialized_start=205
+  _globals['_GRIPPERACTION']._serialized_end=328
+  _globals['_GRIPPERACTION_COMMAND']._serialized_start=298
+  _globals['_GRIPPERACTION_COMMAND']._serialized_end=328
+  _globals['_FOLLOWERSTATE']._serialized_start=330
+  _globals['_FOLLOWERSTATE']._serialized_end=452
+  _globals['_GRIPPERSTATE']._serialized_start=454
+  _globals['_GRIPPERSTATE']._serialized_end=544
 # @@protoc_insertion_point(module_scope)

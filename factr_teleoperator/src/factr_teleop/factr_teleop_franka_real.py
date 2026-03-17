@@ -131,7 +131,7 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         print("             Move the leader arm until the norm error drops below 0.8 rad\n")
 
         curr_pos, _, _, _ = self.get_leader_joint_states()
-        while np.linalg.norm(curr_pos - target) > 0.8:
+        while np.linalg.norm(curr_pos - target) > 0.9:
             per_joint_deg = np.round(np.degrees(curr_pos - target), 1)
             total_err = np.linalg.norm(curr_pos - target)
             print(f"  leader q (deg): {np.round(np.degrees(curr_pos), 1)}")
@@ -180,34 +180,51 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         now = time.monotonic()
         if now - self._last_torque_print >= _TORQUE_PRINT_INTERVAL_S:
             tau = np.round(self.leader_arm_tau, 3)
-            print(f"[FrankaReal] applied τ (Nm): {tau}")
+            logger.debug(f"[FrankaReal] applied τ (Nm): {tau}")
             self._last_torque_print = now
 
         # 1. Send joint position command to Franka
         self._zmq_client.send_command(leader_arm_pos)
 
-        # 2. Send OPEN or CLOSE to franka_gripper_server only on state change.
-        #    gripper_zero is the calibrated servo offset at the open/neutral pose
-        #    (= dynamixel.joint_offsets[-1], written by test_06_calibration).
-        #    Moving the trigger beyond half of actuation_range past that reference
-        #    counts as a CLOSE request.
-        gripper_offsets = self.config.get("dynamixel", {}).get("joint_offsets", [])
-        gripper_zero = float(gripper_offsets[-1]) if gripper_offsets else 0.0
-        close_threshold = gripper_zero + self.gripper_limit_max * 0.5
-        want_open = float(leader_gripper_pos) < close_threshold
+        # 2. Edge-triggered OPEN/CLOSE for franka_gripper_server.
+        #    leader_gripper_pos is already offset-corrected by get_leader_joint_states():
+        #      gripper_pos = (raw_pos - joint_offsets[-1]) * joint_signs[-1]
+        #    So the neutral/open position is always 0.0 in this frame.
+        #
+        #    Fire OPEN  only if: last action was CLOSE
+        #                    and current_pos > +threshold
+        #                    (operator has released the trigger past neutral)
+        #    Fire CLOSE only if: last action was OPEN
+        #                    and current_pos < -threshold
+        #                    (operator has squeezed the trigger past neutral)
+        #    Otherwise: do nothing.
+        gripper_zero = 0.0  # neutral in the offset-corrected frame
 
-        if not hasattr(self, "_gripper_is_open"):
-            self._gripper_is_open = None  # unknown initial state
+        # Dead-band on each side of neutral: 15 deg in radians
+        _GRIPPER_THRESHOLD = np.deg2rad(15.0)  # 0.262 rad
 
-        if want_open != self._gripper_is_open:
+        if not hasattr(self, "_last_gripper_action"):
+            self._last_gripper_action = None  # None = no command sent yet
+
+        current_pos = float(leader_gripper_pos)
+        last = self._last_gripper_action
+
+        fire_open  = (last != "open"  and (current_pos - gripper_zero) >  _GRIPPER_THRESHOLD)
+        fire_close = (last != "close" and (gripper_zero - current_pos) >  _GRIPPER_THRESHOLD)
+
+        if fire_open or fire_close:
             import threading
+            want_open = fire_open
+            action_str = "OPEN" if want_open else "CLOSE"
+            delta = current_pos - gripper_zero
             def _send():
                 self._zmq_client.send_gripper_action(open=want_open)
             threading.Thread(target=_send, daemon=True).start()
-            self._gripper_is_open = want_open
+            self._last_gripper_action = "open" if want_open else "close"
             logger.info(
-                f"[Gripper] {'OPEN' if want_open else 'CLOSE'} triggered "
-                f"(gripper_pos={leader_gripper_pos:.3f}, threshold={close_threshold:.3f})"
+                f"[Gripper] {action_str} triggered "
+                f"(pos={current_pos:.3f}, zero={gripper_zero:.3f}, "
+                f"delta={delta:+.3f}, threshold=±{_GRIPPER_THRESHOLD:.3f})"
             )
 
         # 3. Publish leader state for recording
@@ -215,10 +232,13 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         self._zmq_client.send_leader_state(q, dq, self.leader_arm_tau)
 
     def set_leader_joint_torque(self, torque_arm, torque_gripper):
-        """Override to scale feedback torque and capture values for logging."""
+        """Override to scale feedback torque and capture values for logging.
+        Gripper torque is forced to zero — the gripper servo is read-only for
+        triggering OPEN/CLOSE; applying torque to it would move the servo away
+        from the calibrated neutral and cause false threshold crossings."""
         scaled_arm = torque_arm * self.torque_feedback_scale
         self.leader_arm_tau = scaled_arm
-        super().set_leader_joint_torque(scaled_arm, torque_gripper)
+        super().set_leader_joint_torque(scaled_arm, 0.0)
 
     def friction_compensation(self, arm_joint_vel):
         """Disabled: friction compensation is not needed for real Franka."""

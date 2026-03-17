@@ -172,8 +172,10 @@ class FollowerStateReceiver:
 # ─── ZMQ command publisher ────────────────────────────────────────────────────
 
 class CommandPublisher:
-    def __init__(self, factr_ip: str, cmd_port: int, gripper_port: int):
+    def __init__(self, factr_ip: str, cmd_port: int, franka_ip: str, gripper_port: int):
         self._ctx = zmq.Context()
+        self._franka_ip = franka_ip
+        self._gripper_port = gripper_port
 
         # Arm command PUB
         self._sock = self._ctx.socket(zmq.PUB)
@@ -182,12 +184,17 @@ class CommandPublisher:
         self._sock.bind(addr)
         print(f"[ZMQ] LeaderCommand PUB bound to {addr}")
 
-        # Gripper command PUB
-        self._gripper_sock = self._ctx.socket(zmq.PUB)
-        self._gripper_sock.setsockopt(zmq.CONFLATE, 1)
-        g_addr = f"tcp://{factr_ip}:{gripper_port}"
-        self._gripper_sock.bind(g_addr)
-        print(f"[ZMQ] GripperCommand PUB bound to {g_addr}")
+        # Gripper command REQ — connects to franka_gripper_server REP socket
+        self._gripper_req = self._ctx.socket(zmq.REQ)
+        self._gripper_req.setsockopt(zmq.LINGER, 0)
+        g_addr = f"tcp://{franka_ip}:{gripper_port}"
+        self._gripper_req.connect(g_addr)
+        print(f"[ZMQ] GripperAction REQ connected to {g_addr}")
+
+        # Track last width that triggered a service call (None = never sent)
+        self._last_sent_width: float | None = None
+        # Minimum slider movement (m) required before calling OPEN/CLOSE
+        self._gripper_threshold: float = 0.02   # 20 mm
 
         # Brief sleep so ZMQ slow-joiner doesn't drop first messages
         time.sleep(0.2)
@@ -201,21 +208,45 @@ class CommandPublisher:
         except Exception as e:
             print(f"[ZMQ] cmd send error: {e}")
 
-    def send_gripper(self, width: float, speed: float = 0.05, force: float = 10.0):
-        """Send GripperCommand to franka_gripper_server. width in [0, 0.08] m."""
-        proto = teleop_pb2.GripperCommand()
-        proto.width = float(np.clip(width, 0.0, 0.08))
-        proto.speed = speed
-        proto.force = force
+    def send_gripper(self, width: float):
+        """Send GripperAction (OPEN/CLOSE) to franka_gripper_server only when
+        the slider target has moved more than _gripper_threshold from the last
+        sent position.  width in [0, 0.08] m."""
+        # Skip if the slider hasn't moved far enough from last sent position
+        if (self._last_sent_width is not None and
+                abs(width - self._last_sent_width) < self._gripper_threshold):
+            return
+
+        want_open = width >= 0.04
+        # If this is the first call, also skip if already in the right state
+        # (avoid spurious open on startup when gripper_server isn't running)
+        proto = teleop_pb2.GripperAction()
+        proto.command = (teleop_pb2.GripperAction.OPEN if want_open
+                         else teleop_pb2.GripperAction.CLOSE)
         proto.timestamp_us = int(time.time() * 1e6)
+        action_str = "OPEN" if want_open else "CLOSE"
+        prev_str = f"{self._last_sent_width*1000:.1f} mm" if self._last_sent_width is not None else "none"
+        print(f"[ZMQ] Gripper {action_str}  (slider {width*1000:.1f} mm, prev {prev_str})")
         try:
-            self._gripper_sock.send(proto.SerializeToString(), flags=zmq.NOBLOCK)
+            self._gripper_req.send(proto.SerializeToString())
+            poller = zmq.Poller()
+            poller.register(self._gripper_req, zmq.POLLIN)
+            if poller.poll(timeout=2000):
+                self._gripper_req.recv()  # consume GripperState reply
+                self._last_sent_width = width
+            else:
+                # Timeout — reset REQ socket to avoid stuck state
+                print("[ZMQ] gripper REQ timeout, resetting socket")
+                self._gripper_req.close()
+                self._gripper_req = self._ctx.socket(zmq.REQ)
+                self._gripper_req.setsockopt(zmq.LINGER, 0)
+                self._gripper_req.connect(f"tcp://{self._franka_ip}:{self._gripper_port}")
         except Exception as e:
             print(f"[ZMQ] gripper cmd send error: {e}")
 
     def stop(self):
         self._sock.close()
-        self._gripper_sock.close()
+        self._gripper_req.close()
         self._ctx.term()
 
 
@@ -320,7 +351,7 @@ def main():
     # ── ZMQ ───────────────────────────────────────────────────────────────────
     receiver  = FollowerStateReceiver(args.franka_ip, args.state_port)
     gripper_receiver = GripperStateReceiver(args.franka_ip, args.gripper_state_port)
-    commander = CommandPublisher(args.factr_ip, args.cmd_port, args.gripper_port)
+    commander = CommandPublisher(args.factr_ip, args.cmd_port, args.franka_ip, args.gripper_port)
 
     # Wait up to 5 s for first state message
     print("[ZMQ] Waiting for first FollowerState message...")

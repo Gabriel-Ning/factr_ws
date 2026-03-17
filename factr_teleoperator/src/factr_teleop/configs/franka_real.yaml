@@ -22,8 +22,8 @@ dynamixel:
     "XC330_T288_T", "XC330_T288_T", "XC330_T288_T"]
   joint_signs: [1, 1, 1, -1, 1, -1, 1, -1]
   # Calibration offsets (example values, should be recalibrated)
-  joint_offsets: [0.0, 2.356194, 3.141593, 2.356194, 3.141593, 4.712389, 
-      4.712389, 2.865476]
+  joint_offsets: [6.283185, 2.356194, 3.141593, 2.356194, 3.141593, 4.712389, 
+      4.712389, 1.794758]
 
 arm_teleop:
   leader_urdf: "factr_teleop_franka.urdf"

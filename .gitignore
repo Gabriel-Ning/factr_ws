@@ -1,0 +1,24 @@
+# C++ build artifacts
+build/
+*.o
+*.d
+*.a
+*.so
+
+# Generated protobuf C++ files
+*.pb.cc
+*.pb.h
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pixi/
+
+# Binary mesh files — ignore everywhere EXCEPT franka_fr3/
+*.stl
+*.STL
+*.obj
+*.OBJ
+!factr_teleoperator/franka_fr3/
+!factr_teleoperator/franka_fr3/**
