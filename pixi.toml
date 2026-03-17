@@ -58,11 +58,14 @@ real = { cmd = "python -c \"import logging; logging.basicConfig(level=logging.IN
 # robot-ip=192.168.1.100 (Franka controller), factr-ip=127.0.0.1 (same-PC loopback)
 run-franka-server = { cmd = "franka_server/build/franka_server 192.168.1.100 127.0.0.1 5555 5556", depends-on = ["build-franka-server"] }
 
+# Gripper server — receives GripperAction (OPEN/CLOSE) via ZMQ REP, publishes GripperState via PUB
+run-gripper-server = { cmd = "franka_server/build/franka_gripper_server 192.168.1.100 127.0.0.1 5558 5559", depends-on = ["build-franka-server"] }
+
+# Launch franka_server + gripper_server each in their own terminal tab
+run-robot-servers = { cmd = "bash -c 'gnome-terminal --tab --title=\"franka_server\" -- bash -c \"pixi run run-franka-server; exec bash\" --tab --title=\"gripper_server\" -- bash -c \"pixi run run-gripper-server; exec bash\"'", depends-on = ["build-franka-server"] }
+
 # Impedance hold validation — move to home then hold with K/D gains, no ZMQ
 gravity-hold = { cmd = "franka_server/build/franka_gravity_hold 192.168.1.100", depends-on = ["build-franka-server"] }
-
-# Gripper server — receives GripperCommand (width/speed/force) via ZMQ, controls Franka Hand
-run-gripper-server = { cmd = "franka_server/build/franka_gripper_server 192.168.1.100 127.0.0.1 5558 5559", depends-on = ["build-franka-server"] }
 
 # Hardware tests (Dynamixel)
 test-connection  = { cmd = "python -m test_hardware.test_01_connection",        cwd = "factr_teleoperator" }
