@@ -40,7 +40,7 @@ FACTR PC (e.g. 172.16.0.2)          Robot PC (e.g. 172.16.0.1)
 **Communication rates:**
 - Arm commands:  **500 Hz** (FACTR PC → Robot PC, ZMQ PUB/SUB)
 - Follower state: **1 kHz**  (Robot PC → FACTR PC, inside `franka_server` control callback)
-- Gripper state:  **10 Hz**  (Robot PC PUB broadcast)
+- Gripper state:  **100 Hz** (Robot PC PUB broadcast)
 - Gripper cmd:    **on demand** (REQ/REP, only fires on OPEN/CLOSE trigger)
 
 ---
