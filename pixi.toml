@@ -40,10 +40,18 @@ mujoco = ">=3.1.3"
 grpcio-tools = "*"
 "dynamixel-sdk" = ">=4.0.3"
 factr-dynamixel = { path = "factr_teleoperator", editable = true }
+data-collection-relay = { path = "data_collection_relay", editable = true }
 
 [tasks]
 # Generate Python protobuf bindings (must run before sim/real)
 gen-proto = { cmd = "python src/factr_teleop/generate_proto.py", cwd = "factr_teleoperator" }
+
+# Generate proto bindings for the data_collection_relay subproject
+gen-proto-relay = { cmd = "python src/data_collection_relay/generate_proto.py", cwd = "data_collection_relay" }
+
+# Record teleoperation episodes from the TeleopFrame relay (port 5560)
+# Example: pixi run collect-data -- -n 5 -d 20 -o ./runs
+collect-data = { cmd = "python -m data_collection_relay.main", depends-on = ["gen-proto-relay"] }
 
 # Build the C++ Franka server binary
 build-franka-server = { cmd = "cmake -B franka_server/build -S franka_server -DCMAKE_PREFIX_PATH=$CONDA_PREFIX -DCMAKE_BUILD_TYPE=Release && cmake --build franka_server/build -j$(nproc)" }

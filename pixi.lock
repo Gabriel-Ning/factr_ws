@@ -174,6 +174,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/de/e4/1ba6f44e491c4eece978685230dde56b14d51a0365bc1b774ddaa94d14cd/pyopengl-3.1.10-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/18/67/36e9267722cc04a6b9f15c7f3441c2363321a3ea07da7ae0c0707beb2a9c/typing_extensions-4.15.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/2e/54/647ade08bf0db230bfea292f893923872fd20be6ac6f53b2b936ba839d75/zipp-3.23.0-py3-none-any.whl
+      - pypi: ./data_collection_relay
       - pypi: ./factr_teleoperator
 packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
@@ -468,6 +469,16 @@ packages:
   purls: []
   size: 6635
   timestamp: 1753098722177
+- pypi: ./data_collection_relay
+  name: data-collection-relay
+  version: 0.1.0
+  sha256: ee2ec7d1ab8f1429b61beca8828a1b15cb6ca68a7b7c3b503a90cecc16fa64cf
+  requires_dist:
+  - numpy
+  - pyzmq
+  - protobuf
+  - grpcio-tools
+  requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/18/5b/50e4acc3cfccb4a502b6bc3b82eeb24b271740d97ef6ddb91746acebc095/dynamixel_sdk-4.0.3-py3-none-any.whl
   name: dynamixel-sdk
   version: 4.0.3

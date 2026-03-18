@@ -22,3 +22,15 @@ __pycache__/
 *.OBJ
 !factr_teleoperator/franka_fr3/
 !factr_teleoperator/franka_fr3/**
+
+# Recorded episode data
+*.npz
+runs/
+
+# Generated images / plots
+*.png
+*.jpg
+*.jpeg
+
+# Keep documentation assets
+!factr_teleoperator/assets/**

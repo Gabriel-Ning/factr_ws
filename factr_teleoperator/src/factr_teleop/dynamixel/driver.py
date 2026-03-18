@@ -138,8 +138,21 @@ class DynamixelDriver(DynamixelDriverProtocol):
                 dxl_comm_result, dxl_error = self._packetHandler.write1ByteTxRx(
                     self._portHandler, dxl_id, ADDR_TORQUE_ENABLE, torque_value
                 )
-                if dxl_comm_result != COMM_SUCCESS or dxl_error != 0:
-                    raise RuntimeError(f"Failed to set torque mode for Dynamixel with ID {dxl_id}")
+                if dxl_comm_result != COMM_SUCCESS:
+                    raise RuntimeError(
+                        f"Failed to set torque mode for Dynamixel with ID {dxl_id}: "
+                        f"comm_result={dxl_comm_result} "
+                        f"({self._packetHandler.getTxRxResult(dxl_comm_result)})"
+                    )
+                if dxl_error != 0:
+                    # Hardware status alert (e.g. overload, voltage warning).
+                    # The write itself succeeded — log and continue.
+                    print(
+                        f"[DXL WARNING] ID {dxl_id} torque {'EN' if enable else 'DIS'}ABLE "
+                        f"returned hardware alert: "
+                        f"{self._packetHandler.getRxPacketError(dxl_error)} "
+                        f"(0x{dxl_error:02X})"
+                    )
         self._torque_enabled = enable
 
     def close(self):
@@ -150,16 +163,43 @@ class DynamixelDriver(DynamixelDriverProtocol):
             dxl_comm_result, dxl_error = self._packetHandler.write1ByteTxRx(
                 self._portHandler, dxl_id, ADDR_OPERATING_MODE, mode
             )
-            if dxl_comm_result != COMM_SUCCESS or dxl_error != 0:
-                raise RuntimeError(f"Failed to set operating mode for Dynamixel with ID {dxl_id}")
+            if dxl_comm_result != COMM_SUCCESS:
+                raise RuntimeError(
+                    f"Failed to set operating mode for Dynamixel with ID {dxl_id}: "
+                    f"comm_result={dxl_comm_result} "
+                    f"({self._packetHandler.getTxRxResult(dxl_comm_result)})"
+                )
+            if dxl_error != 0:
+                print(
+                    f"[DXL WARNING] ID {dxl_id} set_operating_mode={mode} "
+                    f"returned hardware alert: "
+                    f"{self._packetHandler.getRxPacketError(dxl_error)} "
+                    f"(0x{dxl_error:02X})"
+                )
     
     def verify_operating_mode(self, expected_mode: int):
         for dxl_id in self._ids:
             mode, dxl_comm_result, dxl_error = self._packetHandler.read1ByteTxRx(
                 self._portHandler, dxl_id, ADDR_OPERATING_MODE
             )
-            if dxl_comm_result != COMM_SUCCESS or dxl_error != 0 or mode != expected_mode:
-                raise RuntimeError(f"Operating mode mismatch for Dynamixel ID {dxl_id}")
+            if dxl_comm_result != COMM_SUCCESS:
+                raise RuntimeError(
+                    f"Operating mode read failed for Dynamixel ID {dxl_id}: "
+                    f"comm_result={dxl_comm_result} "
+                    f"({self._packetHandler.getTxRxResult(dxl_comm_result)})"
+                )
+            if dxl_error != 0:
+                print(
+                    f"[DXL WARNING] ID {dxl_id} verify_operating_mode "
+                    f"hardware alert: "
+                    f"{self._packetHandler.getRxPacketError(dxl_error)} "
+                    f"(0x{dxl_error:02X})"
+                )
+            if mode != expected_mode:
+                raise RuntimeError(
+                    f"Operating mode mismatch for Dynamixel ID {dxl_id}: "
+                    f"expected {expected_mode}, got {mode}"
+                )
 
     def get_positions_and_velocities(self, tries=10):
         _positions = np.zeros(len(self._ids), dtype=int)

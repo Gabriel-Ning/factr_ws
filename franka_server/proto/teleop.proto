@@ -42,3 +42,28 @@ message GripperState {
     bool   is_grasped   = 3;  // true if gripper detects an object
     int64  timestamp_us = 4;
 }
+
+// FACTR → Recorder: one aligned frame per control tick (~500 Hz)
+// Published on relay_port (default 5560) by factr_teleop_franka_real.
+// All fields share the same timestamp — no offline alignment needed.
+message TeleopFrame {
+    // LeaderCommand: q_cmd sent to Franka this tick
+    repeated double cmd_joint_positions  = 1;   // q_cmd[7]  [rad]
+
+    // LeaderState: leader arm measured this tick
+    repeated double leader_joint_positions  = 2;  // q_leader[7]  [rad]
+    repeated double leader_joint_velocities = 3;  // dq_leader[7] [rad/s]
+    repeated double leader_joint_torques    = 4;  // tau[7]        [N·m]
+
+    // FollowerState: latest snapshot forwarded from franka_server
+    repeated double follower_joint_positions  = 5;  // q[7]    [rad]
+    repeated double follower_joint_velocities = 6;  // dq[7]   [rad/s]
+    repeated double follower_tau_ext          = 7;  // tau_ext_hat_filtered[7] [N·m]
+    repeated double follower_ee_pose          = 8;  // O_T_EE (4×4 col-major) [16]
+
+    // Gripper edge event this tick: 0=none, 1=OPEN fired, 2=CLOSE fired
+    int32  gripper_action = 9;
+
+    // Single wall-clock timestamp for the whole frame
+    int64  timestamp_us = 10;
+}

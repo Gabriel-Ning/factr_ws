@@ -32,6 +32,7 @@ class ZMQFollowerClient:
         state_port=5556,
         log_port=5557,
         gripper_port=5558,
+        relay_port=5560,
     ):
         self._ctx = zmq.Context()
 
@@ -48,6 +49,13 @@ class ZMQFollowerClient:
         log_addr = f"tcp://{factr_ip}:{log_port}"
         self._state_pub.bind(log_addr)
         logger.info(f"[ZMQ] LeaderState PUB bound to {log_addr}")
+
+        # 3. relay_pub (PUB bind) - aligned TeleopFrame for data collection
+        self._relay_pub = self._ctx.socket(zmq.PUB)
+        self._relay_pub.setsockopt(zmq.CONFLATE, 0)  # keep every frame
+        relay_addr = f"tcp://{factr_ip}:{relay_port}"
+        self._relay_pub.bind(relay_addr)
+        logger.info(f"[ZMQ] TeleopFrame relay PUB bound to {relay_addr}")
 
         # 3. gripper_req (REQ connect) -> franka_gripper_server REP
         #    Sends GripperAction (OPEN/CLOSE), blocks until GripperState reply.
@@ -108,6 +116,42 @@ class ZMQFollowerClient:
             self._state_pub.send(proto_state.SerializeToString(), flags=zmq.NOBLOCK)
         except Exception as e:
             logger.error(f"[ZMQ] LeaderState send error: {e}")
+
+    def send_teleop_frame(
+        self,
+        q_cmd,
+        q_leader,
+        dq_leader,
+        tau_leader,
+        follower_state,         # teleop_pb2.FollowerState or None
+        gripper_action: int = 0,
+    ):
+        """Pack one aligned control tick into a TeleopFrame and publish on relay_pub.
+
+        Args:
+            q_cmd:          7-element array — joint position command sent to Franka.
+            q_leader:       7-element array — leader measured joint positions [rad].
+            dq_leader:      7-element array — leader measured joint velocities [rad/s].
+            tau_leader:     7-element array — leader applied torques [N·m].
+            follower_state: latest teleop_pb2.FollowerState snapshot (may be None).
+            gripper_action: 0=none, 1=OPEN fired, 2=CLOSE fired this tick.
+        """
+        frame = teleop_pb2.TeleopFrame()
+        frame.cmd_joint_positions.extend(q_cmd)
+        frame.leader_joint_positions.extend(q_leader)
+        frame.leader_joint_velocities.extend(dq_leader)
+        frame.leader_joint_torques.extend(tau_leader)
+        if follower_state is not None:
+            frame.follower_joint_positions.extend(follower_state.joint_positions)
+            frame.follower_joint_velocities.extend(follower_state.joint_velocities)
+            frame.follower_tau_ext.extend(follower_state.tau_ext)
+            frame.follower_ee_pose.extend(follower_state.ee_pose)
+        frame.gripper_action = gripper_action
+        frame.timestamp_us = int(time.time() * 1e6)
+        try:
+            self._relay_pub.send(frame.SerializeToString(), flags=zmq.NOBLOCK)
+        except Exception as e:
+            logger.error(f"[ZMQ] TeleopFrame relay send error: {e}")
 
     def send_gripper_action(self, open: bool, timeout_ms: int = 5000):
         """Send an OPEN or CLOSE service request to franka_gripper_server.
@@ -170,6 +214,7 @@ class ZMQFollowerClient:
         self._sub_thread.join()
         self._cmd_pub.close()
         self._state_pub.close()
+        self._relay_pub.close()
         self._gripper_req.close()
         self._follower_sub.close()
         self._ctx.term()

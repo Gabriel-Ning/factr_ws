@@ -212,6 +212,7 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         fire_open  = (last != "open"  and (current_pos - gripper_zero) >  _GRIPPER_THRESHOLD)
         fire_close = (last != "close" and (gripper_zero - current_pos) >  _GRIPPER_THRESHOLD)
 
+        gripper_action_code = 0  # 0=none, 1=OPEN fired, 2=CLOSE fired
         if fire_open or fire_close:
             import threading
             want_open = fire_open
@@ -221,14 +222,28 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
                 self._zmq_client.send_gripper_action(open=want_open)
             threading.Thread(target=_send, daemon=True).start()
             self._last_gripper_action = "open" if want_open else "close"
+            gripper_action_code = 1 if want_open else 2
             logger.info(
                 f"[Gripper] {action_str} triggered "
                 f"(pos={current_pos:.3f}, zero={gripper_zero:.3f}, "
                 f"delta={delta:+.3f}, threshold=±{_GRIPPER_THRESHOLD:.3f})"
             )
 
-        # 3. Publish leader state for recording
+        # 3. Publish aligned TeleopFrame for data collection (port 5560)
+        #    One timestamp covers q_cmd, leader state, forwarded follower state,
+        #    and the gripper edge event — no offline alignment needed.
         q, dq, _, _ = self.get_leader_joint_states()
+        follower_state = self._zmq_client.get_follower_state()
+        self._zmq_client.send_teleop_frame(
+            q_cmd=leader_arm_pos,
+            q_leader=q,
+            dq_leader=dq,
+            tau_leader=self.leader_arm_tau,
+            follower_state=follower_state,
+            gripper_action=gripper_action_code,
+        )
+
+        # 4. Also publish LeaderState on port 5557 (legacy / other subscribers)
         self._zmq_client.send_leader_state(q, dq, self.leader_arm_tau)
 
     def set_leader_joint_torque(self, torque_arm, torque_gripper):
