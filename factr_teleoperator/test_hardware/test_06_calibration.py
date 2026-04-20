@@ -40,7 +40,16 @@ def main():
 
     separator("测试 6: 校准偏移量")
     print(f"目标配置文件: {config_path}")
-    print("\n将 Leader 臂移动到校准位姿: [0°, -45°, 0°, -135°, 0°, 90°, 0°]")
+
+    yaml = YAML(typ="safe")
+    with open(config_path) as f:
+        cfg = yaml.load(f)
+    calibration_joint_pos = np.array(
+        cfg["arm_teleop"]["initialization"]["calibration_joint_pos"],
+        dtype=float,
+    )
+    calibration_joint_pos_deg = [f"{x:.1f}°" for x in np.degrees(calibration_joint_pos)]
+    print(f"\n将 Leader 臂移动到校准位姿: {calibration_joint_pos_deg}")
     wait_for_enter("摆好位姿后按 Enter 开始校准...")
 
     teleop = create_teleop(config_path=config_path, force_recalibrate=True)
@@ -93,4 +102,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

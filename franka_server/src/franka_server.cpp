@@ -78,6 +78,7 @@ struct SharedData
     std::mutex mutex;
     std::array<double, 7> target_q{};
     std::chrono::steady_clock::time_point last_cmd_time;
+    LeaderCommand::ControlMode control_mode = LeaderCommand::MODE_UNSPECIFIED;
     bool has_cmd = false;
 };
 
@@ -163,6 +164,7 @@ int main(int argc, char **argv)
                             std::lock_guard<std::mutex> lock(shared_data.mutex);
                             shared_data.target_q = q_in;
                             shared_data.last_cmd_time = std::chrono::steady_clock::now();
+                            shared_data.control_mode = proto_cmd.control_mode();
                             shared_data.has_cmd = true;
                         }
                         ++cmd_count;
@@ -230,6 +232,9 @@ int main(int argc, char **argv)
             // q_filtered is the EMA-smoothed command trajectory.
             // Initialised from state.q on the first tick → zero error, zero torque.
             std::array<double, 7> q_filtered{};
+            std::array<double, 7> q_hold{};
+            bool hold_initialized = false;
+            LeaderCommand::ControlMode active_mode = LeaderCommand::MODE_TELEOP;
             bool initialized = false;
 
             auto control_callback = [&](const franka::RobotState &state,
@@ -254,7 +259,36 @@ int main(int argc, char **argv)
                                          .count();
                         if (age < CMD_TIMEOUT_SECONDS)
                         {
-                            q_desired = shared_data.target_q;
+                            auto requested_mode = shared_data.control_mode;
+                            if (requested_mode == LeaderCommand::MODE_UNSPECIFIED)
+                            {
+                                requested_mode = LeaderCommand::MODE_TELEOP;
+                            }
+
+                            if (requested_mode != active_mode)
+                            {
+                                active_mode = requested_mode;
+                                if (active_mode == LeaderCommand::MODE_HOLD)
+                                {
+                                    q_hold = state.q;
+                                    hold_initialized = true;
+                                }
+                            }
+
+                            if (active_mode == LeaderCommand::MODE_HOLD)
+                            {
+                                if (!hold_initialized)
+                                {
+                                    q_hold = state.q;
+                                    hold_initialized = true;
+                                }
+                                q_desired = q_hold;
+                            }
+                            else
+                            {
+                                q_desired = shared_data.target_q;
+                                hold_initialized = false;
+                            }
                         }
                     }
                 }

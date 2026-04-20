@@ -8,10 +8,15 @@ Follows the abstract interface of FACTRTeleop.
 """
 
 import logging
+import select
+import sys
+import termios
+import threading
 import time
 
 import numpy as np
 from factr_teleop.factr_teleop import FACTRTeleop
+from factr_teleop.dynamixel.driver import CURRENT_CONTROL_MODE, POSITION_CONTROL_MODE
 from factr_teleop.zmq_follower_client import ZMQFollowerClient
 
 logger = logging.getLogger(__name__)
@@ -20,6 +25,8 @@ logger = logging.getLogger(__name__)
 _DISCONNECT_TIMEOUT_S = 1.0
 # Print applied torques at this interval (seconds)
 _TORQUE_PRINT_INTERVAL_S = 1.0
+_CMD_MODE_TELEOP = 1
+_CMD_MODE_HOLD = 2
 
 
 class FACTRTeleopFrankaReal(FACTRTeleop):
@@ -154,11 +161,19 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         print(f"             Leader q: {np.round(curr_pos, 3)}")
         t_end = time.time() + 0.5
         while time.time() < t_end:
-            self._zmq_client.send_command(franka_q)
+            self._zmq_client.send_command(
+                franka_q,
+                control_mode=_CMD_MODE_TELEOP,
+            )
             time.sleep(0.001)
         print("[FrankaReal] ✓ Warm-up complete. Starting teleoperation.\n")
 
-    def update_communication(self, leader_arm_pos, leader_gripper_pos):
+    def update_communication(
+        self,
+        leader_arm_pos,
+        leader_gripper_pos,
+        command_mode: int = _CMD_MODE_TELEOP,
+    ):
         """Sends leader joint positions to Franka and publishes full leader state."""
         # ── Disconnect detection ──────────────────────────────────────────────
         if not self._zmq_client.is_connected(timeout=_DISCONNECT_TIMEOUT_S):
@@ -184,7 +199,7 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
             self._last_torque_print = now
 
         # 1. Send joint position command to Franka
-        self._zmq_client.send_command(leader_arm_pos)
+        self._zmq_client.send_command(leader_arm_pos, control_mode=command_mode)
 
         # 2. Edge-triggered OPEN/CLOSE for franka_gripper_server.
         #    leader_gripper_pos is already offset-corrected by get_leader_joint_states():
@@ -271,3 +286,134 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         if hasattr(self, "_zmq_client"):
             self._zmq_client.stop()
             logger.info("[FrankaReal] ZMQ client stopped.")
+
+
+class FACTRHILTeleopFrankaReal(FACTRTeleopFrankaReal):
+    """Hardware-in-the-loop real teleop with runtime mode switching."""
+
+    MODE_TELEOP = "teleop"
+    MODE_FOLLOW_EXTERNAL = "follow_external"
+
+    def __init__(self, config_path: str, force_recalibrate: bool = False):
+        self._mode_lock = threading.Lock()
+        self._active_mode = self.MODE_TELEOP
+        self._pending_mode = None
+        self._keyboard_stop = threading.Event()
+        self._keyboard_thread = None
+        self._stdin_fd = None
+        self._stdin_old_attrs = None
+        super().__init__(config_path=config_path, force_recalibrate=force_recalibrate)
+
+        hil_cfg = self.config.get("hil_mode", {})
+        initial_mode = hil_cfg.get("initial_mode", self.MODE_TELEOP)
+        print("[FrankaReal-HIL] keyboard controls: t -> teleop, f -> follow_external")
+        self._start_keyboard_listener()
+        self._switch_mode(initial_mode)
+
+    def _start_keyboard_listener(self):
+        if not sys.stdin.isatty():
+            logger.warning("[FrankaReal-HIL] stdin is not a TTY; keyboard mode switching disabled.")
+            return
+        self._keyboard_thread = threading.Thread(
+            target=self._keyboard_listener_loop,
+            daemon=True,
+        )
+        self._keyboard_thread.start()
+
+    def _keyboard_listener_loop(self):
+        try:
+            self._stdin_fd = sys.stdin.fileno()
+            self._stdin_old_attrs = termios.tcgetattr(self._stdin_fd)
+            tty_attrs = termios.tcgetattr(self._stdin_fd)
+            tty_attrs[3] = tty_attrs[3] & ~(termios.ICANON | termios.ECHO)
+            termios.tcsetattr(self._stdin_fd, termios.TCSANOW, tty_attrs)
+
+            while not self._keyboard_stop.is_set():
+                ready, _, _ = select.select([sys.stdin], [], [], 0.1)
+                if not ready:
+                    continue
+                key = sys.stdin.read(1).strip().lower()
+                if key == "t":
+                    with self._mode_lock:
+                        self._pending_mode = self.MODE_TELEOP
+                elif key == "f":
+                    with self._mode_lock:
+                        self._pending_mode = self.MODE_FOLLOW_EXTERNAL
+        except Exception as exc:
+            logger.warning(f"[FrankaReal-HIL] keyboard listener stopped: {exc}")
+        finally:
+            if self._stdin_fd is not None and self._stdin_old_attrs is not None:
+                termios.tcsetattr(self._stdin_fd, termios.TCSANOW, self._stdin_old_attrs)
+
+    def _process_pending_mode_switch(self):
+        with self._mode_lock:
+            requested = self._pending_mode
+            self._pending_mode = None
+        if requested is not None:
+            self._switch_mode(requested)
+
+    def _switch_mode(self, mode: str):
+        if mode not in (self.MODE_TELEOP, self.MODE_FOLLOW_EXTERNAL):
+            logger.warning(f"[FrankaReal-HIL] unsupported mode: {mode}")
+            return
+        if mode == self._active_mode:
+            return
+
+        target_driver_mode = (
+            CURRENT_CONTROL_MODE
+            if mode == self.MODE_TELEOP
+            else POSITION_CONTROL_MODE
+        )
+        try:
+            self.driver.set_torque_mode(False)
+            self.driver.set_operating_mode(target_driver_mode)
+            self.driver.verify_operating_mode(target_driver_mode)
+            self.driver.set_torque_mode(True)
+        except Exception as exc:
+            logger.error(f"[FrankaReal-HIL] failed to switch to {mode}: {exc}")
+            self._running = False
+            return
+
+        self._active_mode = mode
+        logger.info(
+            f"[FrankaReal-HIL] mode switched to {self._active_mode} "
+            f"(driver mode={target_driver_mode})"
+        )
+
+    def _follow_external_step(self):
+        leader_arm_pos, _, leader_gripper_pos, _ = self.get_leader_joint_states()
+        follower_state = self._zmq_client.get_follower_state()
+        if follower_state is None:
+            logger.warning("[FrankaReal-HIL] no follower state; skip follow_external step")
+            return
+
+        follower_joint_pos = np.array(
+            follower_state.joint_positions[: self.num_arm_joints], dtype=float
+        )
+        leader_joint_goal = (
+            follower_joint_pos / self.joint_signs[: self.num_arm_joints]
+            + self.joint_offsets[: self.num_arm_joints]
+        )
+        gripper_raw = leader_gripper_pos / self.joint_signs[-1] + self.joint_offsets[-1]
+        full_goal = np.concatenate([leader_joint_goal, [gripper_raw]])
+        self.driver.set_joints(full_goal)
+        self.leader_arm_tau = np.zeros(self.num_arm_joints)
+
+        self.update_communication(
+            follower_joint_pos,
+            leader_gripper_pos,
+            command_mode=_CMD_MODE_HOLD,
+        )
+
+    def control_loop_callback(self):
+        self._process_pending_mode_switch()
+        if self._active_mode == self.MODE_FOLLOW_EXTERNAL:
+            self._follow_external_step()
+            return
+        super().control_loop_callback()
+
+    def shut_down(self):
+        self._keyboard_stop.set()
+        if self._keyboard_thread is not None:
+            self._keyboard_thread.join(timeout=0.5)
+        super().shut_down()

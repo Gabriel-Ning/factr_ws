@@ -34,7 +34,7 @@ arm_teleop:
   arm_joint_limits_safety_margin: 0.1
   initialization:
     # Match position before starting mirroring
-    calibration_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.0]
+    calibration_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.57, 0.7854]
     initial_match_joint_pos: [0.0, -0.7854, 0.0, -2.356, 0.0, 1.5708, 0.7854]
 
 gripper_teleop:

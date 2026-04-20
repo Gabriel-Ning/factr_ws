@@ -97,10 +97,13 @@ class ZMQFollowerClient:
             except Exception as e:
                 logger.error(f"[ZMQ] Sub error: {e}")
 
-    def send_command(self, q_target):
+    def send_command(self, q_target, control_mode=None):
         proto_cmd = teleop_pb2.LeaderCommand()
         proto_cmd.joint_positions.extend(q_target)
         proto_cmd.timestamp_us = int(time.time() * 1e6)
+        if control_mode is None:
+            control_mode = teleop_pb2.LeaderCommand.MODE_TELEOP
+        proto_cmd.control_mode = control_mode
         try:
             self._cmd_pub.send(proto_cmd.SerializeToString(), flags=zmq.NOBLOCK)
         except Exception as e:

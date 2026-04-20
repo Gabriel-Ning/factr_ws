@@ -60,7 +60,8 @@ build-franka-server = { cmd = "cmake -B franka_server/build -S franka_server -DC
 sim = { cmd = "python main.py", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
 
 # Run real Franka teleoperation (on FACTR PC, needs franka_server running on robot PC)
-real = { cmd = "python -c \"import logging; logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(name)s] %(levelname)s: %(message)s', datefmt='%H:%M:%S'); from factr_teleop.factr_teleop_franka_real import FACTRTeleopFrankaReal; t = FACTRTeleopFrankaReal('src/factr_teleop/configs/franka_real.yaml'); t.run()\"", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
+# Runtime keyboard mode switching (HIL): t -> teleop, f -> follow_external
+real = { cmd = "python main_real.py", cwd = "factr_teleoperator", depends-on = ["gen-proto"] }
 
 # Run Franka server binary
 # robot-ip=192.168.1.100 (Franka controller), factr-ip=127.0.0.1 (same-PC loopback)
