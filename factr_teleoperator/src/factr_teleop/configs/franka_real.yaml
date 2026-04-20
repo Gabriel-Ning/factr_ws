@@ -14,6 +14,8 @@ franka_real:
   state_port: 5556             # franka_server PUB (bind) -> Python SUB (connect)
   log_port: 5557               # Python PUB (bind) for leader state recording
   gripper_port: 5558           # Python PUB (bind) -> franka_gripper_server SUB (connect)
+  inference_ip: "127.0.0.1"    # IP for external policy publisher (LeaderCommand PUB)
+  inference_sub_port: 5561     # Python SUB (connect) <- policy PUB (bind)
 
 dynamixel:
   # USB port name: ls /dev/serial/by-id/
@@ -70,3 +72,7 @@ controller:
     enable: false
     gain: 0.28328611898
     ema_beta: 0.95
+
+hil_mode:
+  initial_mode: "teleop"
+  inference_timeout_s: 0.2

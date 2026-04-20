@@ -25,8 +25,9 @@ logger = logging.getLogger(__name__)
 _DISCONNECT_TIMEOUT_S = 1.0
 # Print applied torques at this interval (seconds)
 _TORQUE_PRINT_INTERVAL_S = 1.0
+_CMD_MODE_UNSPECIFIED = 0
 _CMD_MODE_TELEOP = 1
-_CMD_MODE_HOLD = 2
+_CMD_MODE_INFERENCE = 2
 
 
 class FACTRTeleopFrankaReal(FACTRTeleop):
@@ -84,6 +85,8 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
         state_port = cfg.get("state_port", 5556)
         log_port = cfg.get("log_port", 5557)
         gripper_port = cfg.get("gripper_port", 5558)
+        inference_ip = cfg.get("inference_ip", "127.0.0.1")
+        inference_sub_port = cfg.get("inference_sub_port")
 
         print(f"[FrankaReal] Connecting to franka_server at {franka_ip}:{state_port} ...")
         self._zmq_client = ZMQFollowerClient(
@@ -93,6 +96,8 @@ class FACTRTeleopFrankaReal(FACTRTeleop):
             state_port=state_port,
             log_port=log_port,
             gripper_port=gripper_port,
+            inference_ip=inference_ip,
+            inference_sub_port=inference_sub_port,
         )
 
         # Wait for the first state message to confirm connectivity
@@ -306,7 +311,12 @@ class FACTRHILTeleopFrankaReal(FACTRTeleopFrankaReal):
 
         hil_cfg = self.config.get("hil_mode", {})
         initial_mode = hil_cfg.get("initial_mode", self.MODE_TELEOP)
+        self._inference_timeout_s = float(hil_cfg.get("inference_timeout_s", 0.2))
         print("[FrankaReal-HIL] keyboard controls: t -> teleop, f -> follow_external")
+        print(
+            f"[FrankaReal-HIL] inference timeout: {self._inference_timeout_s:.3f}s "
+            "(waiting for external LeaderCommand MODE_INFERENCE)"
+        )
         self._start_keyboard_listener()
         self._switch_mode(initial_mode)
 
@@ -382,27 +392,31 @@ class FACTRHILTeleopFrankaReal(FACTRTeleopFrankaReal):
 
     def _follow_external_step(self):
         leader_arm_pos, _, leader_gripper_pos, _ = self.get_leader_joint_states()
-        follower_state = self._zmq_client.get_follower_state()
-        if follower_state is None:
-            logger.warning("[FrankaReal-HIL] no follower state; skip follow_external step")
-            return
-
-        follower_joint_pos = np.array(
-            follower_state.joint_positions[: self.num_arm_joints], dtype=float
+        inference_joint_pos = self._zmq_client.get_inference_command(
+            timeout_s=self._inference_timeout_s
         )
-        leader_joint_goal = (
-            follower_joint_pos / self.joint_signs[: self.num_arm_joints]
-            + self.joint_offsets[: self.num_arm_joints]
-        )
+        if inference_joint_pos is None:
+            logger.debug(
+                "[FrankaReal-HIL] no fresh inference command; keep leader at current joints"
+            )
+            leader_joint_goal = (
+                leader_arm_pos / self.joint_signs[: self.num_arm_joints]
+                + self.joint_offsets[: self.num_arm_joints]
+            )
+        else:
+            leader_joint_goal = (
+                inference_joint_pos / self.joint_signs[: self.num_arm_joints]
+                + self.joint_offsets[: self.num_arm_joints]
+            )
         gripper_raw = leader_gripper_pos / self.joint_signs[-1] + self.joint_offsets[-1]
         full_goal = np.concatenate([leader_joint_goal, [gripper_raw]])
         self.driver.set_joints(full_goal)
         self.leader_arm_tau = np.zeros(self.num_arm_joints)
 
         self.update_communication(
-            follower_joint_pos,
+            leader_arm_pos,
             leader_gripper_pos,
-            command_mode=_CMD_MODE_HOLD,
+            command_mode=_CMD_MODE_UNSPECIFIED,
         )
 
     def control_loop_callback(self):

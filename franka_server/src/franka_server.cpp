@@ -36,6 +36,21 @@
 
 using namespace factr_teleop;
 
+const char *mode_to_string(LeaderCommand::ControlMode mode)
+{
+    switch (mode)
+    {
+    case LeaderCommand::MODE_UNSPECIFIED:
+        return "MODE_UNSPECIFIED";
+    case LeaderCommand::MODE_TELEOP:
+        return "MODE_TELEOP";
+    case LeaderCommand::MODE_INFERENCE:
+        return "MODE_INFERENCE";
+    default:
+        return "MODE_UNKNOWN";
+    }
+}
+
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 // Per-joint stiffness and damping — matching the libfranka joint_impedance_control example.
@@ -234,7 +249,7 @@ int main(int argc, char **argv)
             std::array<double, 7> q_filtered{};
             std::array<double, 7> q_hold{};
             bool hold_initialized = false;
-            LeaderCommand::ControlMode active_mode = LeaderCommand::MODE_TELEOP;
+            LeaderCommand::ControlMode active_mode = LeaderCommand::MODE_UNSPECIFIED;
             bool initialized = false;
 
             auto control_callback = [&](const franka::RobotState &state,
@@ -260,22 +275,20 @@ int main(int argc, char **argv)
                         if (age < CMD_TIMEOUT_SECONDS)
                         {
                             auto requested_mode = shared_data.control_mode;
-                            if (requested_mode == LeaderCommand::MODE_UNSPECIFIED)
-                            {
-                                requested_mode = LeaderCommand::MODE_TELEOP;
-                            }
 
                             if (requested_mode != active_mode)
                             {
                                 active_mode = requested_mode;
-                                if (active_mode == LeaderCommand::MODE_HOLD)
+                                std::cout << "[CTRL] mode -> " << mode_to_string(active_mode)
+                                          << std::endl;
+                                if (active_mode == LeaderCommand::MODE_UNSPECIFIED)
                                 {
                                     q_hold = state.q;
                                     hold_initialized = true;
                                 }
                             }
 
-                            if (active_mode == LeaderCommand::MODE_HOLD)
+                            if (active_mode == LeaderCommand::MODE_UNSPECIFIED)
                             {
                                 if (!hold_initialized)
                                 {
@@ -284,10 +297,14 @@ int main(int argc, char **argv)
                                 }
                                 q_desired = q_hold;
                             }
-                            else
+                            else if (active_mode == LeaderCommand::MODE_TELEOP ||
+                                     active_mode == LeaderCommand::MODE_INFERENCE)
                             {
                                 q_desired = shared_data.target_q;
-                                hold_initialized = false;
+                            }
+                            else
+                            {
+                                q_desired = q_filtered;
                             }
                         }
                     }

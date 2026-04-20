@@ -33,6 +33,8 @@ class ZMQFollowerClient:
         log_port=5557,
         gripper_port=5558,
         relay_port=5560,
+        inference_ip="127.0.0.1",
+        inference_sub_port=None,
     ):
         self._ctx = zmq.Context()
 
@@ -78,10 +80,27 @@ class ZMQFollowerClient:
         self._lock = threading.Lock()
         self._latest_follower_state = None
         self._last_recv_time = None   # wall-clock time of last received message
+        self._latest_inference_command = None
+        self._last_inference_recv_time = None
+        self._inference_sub = None
 
         self._running = True
         self._sub_thread = threading.Thread(target=self._receive_loop, daemon=True)
         self._sub_thread.start()
+
+        self._inference_thread = None
+        if inference_sub_port is not None:
+            self._inference_sub = self._ctx.socket(zmq.SUB)
+            self._inference_sub.setsockopt(zmq.CONFLATE, 1)
+            inference_addr = f"tcp://{inference_ip}:{inference_sub_port}"
+            self._inference_sub.connect(inference_addr)
+            self._inference_sub.setsockopt(zmq.SUBSCRIBE, b"")
+            logger.info(f"[ZMQ] InferenceCommand SUB connected to {inference_addr}")
+            self._inference_thread = threading.Thread(
+                target=self._receive_inference_loop,
+                daemon=True,
+            )
+            self._inference_thread.start()
 
     def _receive_loop(self):
         while self._running:
@@ -96,6 +115,23 @@ class ZMQFollowerClient:
                 time.sleep(0.001)
             except Exception as e:
                 logger.error(f"[ZMQ] Sub error: {e}")
+
+    def _receive_inference_loop(self):
+        while self._running:
+            try:
+                msg = self._inference_sub.recv(flags=zmq.NOBLOCK)
+                proto_cmd = teleop_pb2.LeaderCommand()
+                if proto_cmd.ParseFromString(msg):
+                    if proto_cmd.joint_positions and len(proto_cmd.joint_positions) == 7:
+                        with self._lock:
+                            self._latest_inference_command = np.array(
+                                proto_cmd.joint_positions, dtype=float
+                            )
+                            self._last_inference_recv_time = time.monotonic()
+            except zmq.Again:
+                time.sleep(0.001)
+            except Exception as e:
+                logger.error(f"[ZMQ] Inference sub error: {e}")
 
     def send_command(self, q_target, control_mode=None):
         proto_cmd = teleop_pb2.LeaderCommand()
@@ -205,6 +241,24 @@ class ZMQFollowerClient:
         with self._lock:
             return self._latest_follower_state
 
+    def get_inference_command(self, timeout_s: float = 0.2):
+        with self._lock:
+            if (
+                self._latest_inference_command is None
+                or self._last_inference_recv_time is None
+            ):
+                return None
+            age = time.monotonic() - self._last_inference_recv_time
+            if age > timeout_s:
+                return None
+            return self._latest_inference_command.copy()
+
+    def get_inference_age(self):
+        with self._lock:
+            if self._last_inference_recv_time is None:
+                return None
+            return time.monotonic() - self._last_inference_recv_time
+
     def is_connected(self, timeout: float = 1.0) -> bool:
         """Returns True if a FollowerState message was received within `timeout` seconds."""
         with self._lock:
@@ -215,9 +269,13 @@ class ZMQFollowerClient:
     def stop(self):
         self._running = False
         self._sub_thread.join()
+        if self._inference_thread is not None:
+            self._inference_thread.join()
         self._cmd_pub.close()
         self._state_pub.close()
         self._relay_pub.close()
         self._gripper_req.close()
         self._follower_sub.close()
+        if self._inference_sub is not None:
+            self._inference_sub.close()
         self._ctx.term()
