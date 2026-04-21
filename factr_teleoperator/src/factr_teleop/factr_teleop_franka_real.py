@@ -312,10 +312,17 @@ class FACTRHILTeleopFrankaReal(FACTRTeleopFrankaReal):
         hil_cfg = self.config.get("hil_mode", {})
         initial_mode = hil_cfg.get("initial_mode", self.MODE_TELEOP)
         self._inference_timeout_s = float(hil_cfg.get("inference_timeout_s", 0.2))
+        self._follow_max_step_rad = float(hil_cfg.get("follow_max_step_rad", 0.015))
+        self._follow_ema_alpha = float(hil_cfg.get("follow_ema_alpha", 0.2))
+        self._follow_filtered_goal = None
         print("[FrankaReal-HIL] keyboard controls: t -> teleop, f -> follow_external")
         print(
             f"[FrankaReal-HIL] inference timeout: {self._inference_timeout_s:.3f}s "
             "(waiting for external LeaderCommand MODE_INFERENCE)"
+        )
+        print(
+            f"[FrankaReal-HIL] follow smoothing: max_step={self._follow_max_step_rad:.4f} rad, "
+            f"ema_alpha={self._follow_ema_alpha:.3f}"
         )
         self._start_keyboard_listener()
         self._switch_mode(initial_mode)
@@ -385,10 +392,30 @@ class FACTRHILTeleopFrankaReal(FACTRTeleopFrankaReal):
             return
 
         self._active_mode = mode
+        if mode != self.MODE_FOLLOW_EXTERNAL:
+            self._follow_filtered_goal = None
         logger.info(
             f"[FrankaReal-HIL] mode switched to {self._active_mode} "
             f"(driver mode={target_driver_mode})"
         )
+
+    def _get_smoothed_follow_goal(self, raw_goal: np.ndarray) -> np.ndarray:
+        if self._follow_filtered_goal is None:
+            self._follow_filtered_goal = raw_goal.copy()
+            return self._follow_filtered_goal
+
+        delta = raw_goal - self._follow_filtered_goal
+        delta = np.clip(
+            delta,
+            -self._follow_max_step_rad,
+            self._follow_max_step_rad,
+        )
+        stepped_goal = self._follow_filtered_goal + delta
+        self._follow_filtered_goal = (
+            self._follow_ema_alpha * stepped_goal
+            + (1.0 - self._follow_ema_alpha) * self._follow_filtered_goal
+        )
+        return self._follow_filtered_goal
 
     def _follow_external_step(self):
         leader_arm_pos, _, leader_gripper_pos, _ = self.get_leader_joint_states()
@@ -408,8 +435,9 @@ class FACTRHILTeleopFrankaReal(FACTRTeleopFrankaReal):
                 inference_joint_pos / self.joint_signs[: self.num_arm_joints]
                 + self.joint_offsets[: self.num_arm_joints]
             )
+        smoothed_goal = self._get_smoothed_follow_goal(leader_joint_goal)
         gripper_raw = leader_gripper_pos / self.joint_signs[-1] + self.joint_offsets[-1]
-        full_goal = np.concatenate([leader_joint_goal, [gripper_raw]])
+        full_goal = np.concatenate([smoothed_goal, [gripper_raw]])
         self.driver.set_joints(full_goal)
         self.leader_arm_tau = np.zeros(self.num_arm_joints)
 
